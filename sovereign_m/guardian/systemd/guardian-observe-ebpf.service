@@ -1,0 +1,27 @@
+# SYSTEM unit, PROPOSED, NOT INSTALLED, UNVERIFIED. Same observe-only guardian, run as an ordinary user but with
+# the two capabilities eBPF tracing needs. Needs root to install. It grants NO enforcement: there is no
+# CAP_SYS_ADMIN, no LSM program, no seccomp filter, nothing that can deny, kill or drop.
+#   copy to /etc/systemd/system/, set User= / WorkingDirectory= / GUARDIAN_DIR below, then
+#   systemctl daemon-reload && systemctl start guardian-observe-ebpf   and read the status file.
+# If the tracers fail to attach (tracefs is usually root-only), the daemon logs the reason and falls back to procfs.
+# To also let it read tracefs add CAP_DAC_READ_SEARCH (read-only override) after review; left out until verified.
+[Unit]
+Description=Guardian eBPF tier (observe-only)
+
+[Service]
+Type=simple
+User=CHANGEME
+WorkingDirectory=/opt/sovereign-m
+Environment=GUARDIAN_DIR=/var/lib/sovereign-m/guardian
+ExecStart=/usr/bin/python3 -m sovereign_m.guardian run
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_RESOURCE
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=10
+Nice=10
+CPUQuota=20%
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
