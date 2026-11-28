@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Security Self-Check · scripted sample run · sovereign-m</title>
+  <meta name="description" content="A scripted, offline sample run of the Sovereign Security Self-Check: seven checks, a detection self-test, and a one-minute fix card. Sample data only.">
+  <style>
+:root{--navy:#001a3f;--teal:#2ec4c9;--card:#0b2a55;--border:#1b4a80;--ink:#e8f1f8;--muted:#c5d6e8;--dim:#9fb6cc;--soft:#7a93a8;--term:#061428;--ok:#7ee2a8;--warn:#ffd166;--alert:#ff9b9b}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--navy);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.55;font-size:16px}
+a{color:var(--teal);text-decoration:none}
+a:hover{text-decoration:underline}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #fff;outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:-999px;top:0;background:var(--teal);color:var(--navy);padding:8px 14px;font-weight:700;z-index:10}
+.skip:focus{left:8px;top:8px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.wrap{max-width:820px;margin:0 auto;padding:24px 16px 56px}
+header{text-align:center;padding:8px 0}
+h1{color:#fff;font-size:1.8em;letter-spacing:.5px;margin:8px 0 10px}
+h2{color:#fff;font-size:1.2em;margin:0 0 10px}
+.tag{color:var(--teal);font-weight:600;margin:0 0 14px}
+.notice{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin:0 auto 22px;max-width:680px;text-align:center}
+.notice strong{color:var(--teal)}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:0 0 14px}
+.btn{font:inherit;display:inline-block;padding:11px 22px;border-radius:8px;font-weight:600;cursor:pointer;border:2px solid var(--teal)}
+.btn.p{background:var(--teal);color:var(--navy)}
+.btn.s{background:transparent;color:var(--ink)}
+.btn[disabled]{opacity:.6;cursor:progress}
+.progress{color:var(--muted);font-size:.95em}
+.panel{background:var(--term);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin:0 0 20px}
+.cmd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;color:#fff;margin:0 0 12px;overflow-wrap:anywhere}
+.cmd .pr{color:var(--teal)}
+ol.checks{list-style:none;margin:0;padding:0}
+ol.checks>li{border-top:1px solid var(--border);padding:12px 0}
+ol.checks>li:first-child{border-top:0}
+ol.checks>li.pending{opacity:.38}
+.row{display:flex;gap:12px;align-items:flex-start}
+.badge{flex:none;min-width:92px;text-align:center;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;font-size:.85em;padding:3px 8px;border-radius:6px;border:2px solid currentColor}
+.badge.wait{color:var(--soft)}
+.badge.pass{color:var(--ok)}
+.badge.warn{color:var(--warn)}
+.badge.alert{color:var(--alert)}
+.name{color:#fff;font-weight:700;margin:0}
+.desc{color:var(--dim);font-size:.92em;margin:2px 0 0}
+.out{color:var(--muted);font-size:.93em;margin:6px 0 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.sum{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--border);color:#fff;font-weight:600}
+ul.steps{list-style:none;margin:0;padding:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+ul.steps li{margin:0 0 8px;color:var(--muted)}
+ul.steps .badge{display:inline-block;min-width:78px;margin-right:8px}
+.final{margin:12px 0 0;color:#fff;font-weight:700}
+.fix{background:var(--card);border:2px solid var(--warn);border-radius:12px;padding:6px 18px 16px;margin:0 0 20px}
+.fix summary{cursor:pointer;color:#fff;font-weight:700;padding:10px 0}
+.fix ol{margin:8px 0 10px;padding-left:1.3em}
+.fix li{margin:0 0 8px}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em;background:var(--term);border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:#fff;overflow-wrap:anywhere}
+.note{color:var(--dim);font-size:.9em}
+footer{text-align:center;margin-top:36px;padding-top:20px;border-top:1px solid var(--border);font-size:.95em}
+footer .tiny{color:var(--soft);font-size:.85em;margin-top:12px}
+footer .social{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 16px;margin:14px 0 0;font-size:.92em}
+@media (min-width:600px){html,body{font-size:17px}.wrap{padding:40px 24px 72px}h1{font-size:2.2em}}
+@media (prefers-reduced-motion:no-preference){ol.checks>li{transition:opacity .25s}}
+  </style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the sample run</a>
+<div class="wrap">
+  <header>
+    <h1>Security Self-Check</h1>
+    <p class="tag">A scripted sample run, offline in your browser</p>
+  </header>
+  <main id="main">
+    <p class="notice"><strong>Sample data only.</strong> This page replays a made-up run on an imaginary machine called example-host. It scans nothing, sends nothing and loads nothing from the internet. Run the real script yourself with <code>python3 security_selfcheck.py</code>.</p>
+
+    <noscript><p class="notice">This demo needs JavaScript to play the scripted run. The seven checks are listed in the project README.</p></noscript>
+
+    <section aria-labelledby="run-h">
+      <h2 id="run-h">1. The seven checks</h2>
+      <div class="bar">
+        <button id="replay" class="btn p" type="button" aria-describedby="prog">Replay</button>
+        <span id="prog" class="progress">Ready</span>
+      </div>
+      <div class="panel">
+        <p class="cmd"><span class="pr">$</span> python3 security_selfcheck.py --no-color</p>
+        <ol id="checks" class="checks" aria-label="Security checks"></ol>
+        <p id="summary" class="sum" hidden></p>
+      </div>
+    </section>
+
+    <section aria-labelledby="test-h">
+      <h2 id="test-h">2. Detection self-test</h2>
+      <p class="note">The real <code>--purple-test</code> makes a harmless decoy file, edits it, proves the alarm fires, then deletes the decoy. This is the scripted version.</p>
+      <div class="panel">
+        <p class="cmd"><span class="pr">$</span> python3 security_selfcheck.py --purple-test</p>
+        <ul id="steps" class="steps" aria-label="Self-test steps"></ul>
+        <p id="final" class="final" hidden></p>
+      </div>
+    </section>
+
+    <section aria-labelledby="fix-h">
+      <h2 id="fix-h">3. Fix card</h2>
+      <p class="note">Every warning comes with a short card a non-technical owner can follow. The card for the warning above opens when the run finishes.</p>
+      <details id="fix" class="fix">
+        <summary>Backup freshness: stale backups, fix (about 1 minute)</summary>
+        <p>The newest backup marker was 3 days old, past the 48-hour freshness window.</p>
+        <ol>
+          <li>Run your backup job now and confirm it finished without errors.</li>
+          <li>Check that the destination disk is mounted and has free space: <code>df -h</code></li>
+          <li>After a successful run, check again: <code>python3 security_selfcheck.py --backup-dir /path/to/backups</code></li>
+        </ol>
+        <p class="note">Expected result after the fix: Backup freshness shows PASS.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <p>Built by Vanhorn SI · <a href="https://vanhornsi.com" target="_blank" rel="noopener">vanhornsi.com</a></p>
+    <nav class="social" aria-label="Vanhorn SI on the web">
+      <a href="https://github.com/hodlmateo/sovereign-m" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://x.com/MateoVanhorn" target="_blank" rel="noopener">X</a>
+      <a href="https://www.youtube.com/@vanhorn-si" target="_blank" rel="noopener">YouTube</a>
+      <a href="https://www.tiktok.com/@vanhornsi" target="_blank" rel="noopener">TikTok</a>
+      <a href="https://vanhornsi.substack.com" target="_blank" rel="noopener">Substack</a>
+      <a href="https://request.vanhornsi.com" target="_blank" rel="noopener">Contact</a>
+    </nav>
+    <p class="tiny">Sample data. Defensive, read-only tool. MIT license.</p>
+  </footer>
+</div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+<script>
+(function () {
+  "use strict";
+  // Names and descriptions mirror security_selfcheck.py and the README. Outcomes are scripted sample data.
+  var CHECKS = [
+    { name: "Auth / SSH log rules", status: "pass",
+      desc: "Looks for failed-login bursts and unexpected root SSH successes in readable auth logs.",
+      out: "0 failed-login bursts and no root SSH successes in the last 24 hours." },
+    { name: "Persistence (cron and user systemd)", status: "pass",
+      desc: "Lists your user crontab and user systemd units and timers so an entry you did not install jumps out.",
+      out: "2 cron entries and 3 user timers listed. All are on the allowlist." },
+    { name: "Listening ports & exposure", status: "pass",
+      desc: "Flags listeners bound beyond loopback or a mesh-VPN range.",
+      out: "4 listening sockets found. All bound to loopback or the mesh-VPN range. None exposed." },
+    { name: "Firewall & updates", status: "pass",
+      desc: "Checks that the firewall is active and whether security updates are waiting.",
+      out: "Firewall is active. No security updates waiting." },
+    { name: "Antivirus & YARA readiness", status: "pass",
+      desc: "Checks that the scanner and signature updater are installed and the signature database is fresh.",
+      out: "Scanner and updater found. Signature database is 5 hours old." },
+    { name: "Honeyfile canary integrity", status: "pass",
+      desc: "Verifies a decoy file you never open. A changed hash raises an ALERT.",
+      out: "Decoy hash matches the expected value." },
+    { name: "Backup freshness", status: "warn",
+      desc: "Warns when the newest backup is older than the freshness window (default 48 hours).",
+      out: "The newest backup marker is 3 days old, past the 48-hour freshness window." }
+  ];
+  var STEPS = [
+    { label: "INFO", cls: "wait", text: "Created a temporary decoy file in /tmp." },
+    { label: "OK", cls: "pass", text: "Honeyfile canary integrity: the fresh decoy matches its hash. Quiet, as it should be." },
+    { label: "INFO", cls: "wait", text: "Appended a simulated unexpected edit to the decoy." },
+    { label: "ALERT", cls: "alert", text: "TEST ALERT. Honeyfile canary integrity: the decoy hash changed. The alarm fires." },
+    { label: "OK", cls: "pass", text: "Temporary decoy cleanup: the decoy was deleted. Nothing else was changed." }
+  ];
+  var LABEL = { pass: "PASS", warn: "WARN", alert: "ALERT", wait: "WAIT" };
+
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var checksEl = document.getElementById("checks");
+  var stepsEl = document.getElementById("steps");
+  var sumEl = document.getElementById("summary");
+  var finalEl = document.getElementById("final");
+  var fixEl = document.getElementById("fix");
+  var progEl = document.getElementById("prog");
+  var liveEl = document.getElementById("live");
+  var btn = document.getElementById("replay");
+  var token = 0;
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function wait(ms, t) {
+    return new Promise(function (res, rej) {
+      setTimeout(function () { t === token ? res() : rej(new Error("stale")); }, reduce ? 0 : ms);
+    });
+  }
+  function say(msg) { liveEl.textContent = msg; }
+
+  function reset() {
+    checksEl.textContent = ""; stepsEl.textContent = "";
+    sumEl.hidden = true; sumEl.textContent = "";
+    finalEl.hidden = true; finalEl.textContent = "";
+    fixEl.open = false;
+    CHECKS.forEach(function (c, i) {
+      var li = el("li", "pending");
+      li.setAttribute("data-i", String(i));
+      var row = el("div", "row");
+      var b = el("span", "badge wait", "WAIT");
+      var box = el("div");
+      box.appendChild(el("p", "name", (i + 1) + ". " + c.name));
+      box.appendChild(el("p", "desc", c.desc));
+      var o = el("p", "out", ""); o.hidden = true;
+      box.appendChild(o);
+      row.appendChild(b); row.appendChild(box); li.appendChild(row);
+      checksEl.appendChild(li);
+    });
+  }
+
+  async function run() {
+    var t = ++token;
+    reset();
+    btn.disabled = true;
+    progEl.textContent = "Running check 1 of " + CHECKS.length + "…";
+    say("Sample run started.");
+    var warns = 0, passes = 0;
+    try {
+      for (var i = 0; i < CHECKS.length; i++) {
+        var c = CHECKS[i], li = checksEl.children[i];
+        li.classList.remove("pending");
+        progEl.textContent = "Running check " + (i + 1) + " of " + CHECKS.length + "…";
+        await wait(650, t);
+        var b = li.querySelector(".badge");
+        b.className = "badge " + c.status;
+        b.textContent = (c.status === "pass" ? "\u2713 " : "! ") + LABEL[c.status];
+        var o = li.querySelector(".out"); o.textContent = c.out; o.hidden = false;
+        if (c.status === "pass") passes++; else warns++;
+        say("Check " + (i + 1) + " of " + CHECKS.length + ", " + c.name + ": " + LABEL[c.status] + ".");
+      }
+      sumEl.textContent = "Result: " + passes + " pass, " + warns + " warn. 7 checks run.";
+      sumEl.hidden = false;
+      await wait(500, t);
+      progEl.textContent = "Running the detection self-test…";
+      for (var s = 0; s < STEPS.length; s++) {
+        await wait(700, t);
+        var li2 = el("li");
+        li2.appendChild(el("span", "badge " + STEPS[s].cls, STEPS[s].label));
+        li2.appendChild(document.createTextNode(STEPS[s].text));
+        stepsEl.appendChild(li2);
+        if (STEPS[s].label === "ALERT") say("Test alert fired.");
+      }
+      await wait(600, t);
+      finalEl.textContent = "PURPLE TEST PASS. The canary check noticed the change. Your alerting path works.";
+      finalEl.hidden = false;
+      say("Self-test passed. The decoy was cleaned up.");
+      await wait(600, t);
+      fixEl.open = true;
+      say("A fix card opened for the Backup freshness warning.");
+      progEl.textContent = "Done. Press Replay to run it again.";
+    } catch (e) {
+      if (!e || e.message !== "stale") throw e;
+      return;
+    }
+    btn.disabled = false;
+  }
+
+  btn.addEventListener("click", function () { btn.disabled = false; run(); });
+  run();
+})();
+</script>
+</body>
+</html>
