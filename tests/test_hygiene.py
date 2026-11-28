@@ -23,6 +23,22 @@ MESH_NET = re.compile(_MESH + "scale", re.IGNORECASE)
 HOME_UNIX = re.compile(r"/ho" + r"me/" + r"[A-Za-z0-9._-]+")
 HOME_MAC = re.compile(r"/Us" + r"ers/" + r"[A-Za-z0-9._-]+")
 HOME_TILDE = re.compile(r"~/" + r"[A-Za-z0-9._/-]+")
+# The one published contact link allowed in any path. Built in pieces so this file does not
+# contain an address. It must match exactly: a longer or different address still fails.
+_AT = "@"
+ALLOWED_MAILTO = re.compile(
+    r"(?<![A-Za-z0-9])mailto:vanhornsi" + _AT + r"pm\.me(?![A-Za-z0-9_%+\-@]|\.[A-Za-z0-9])"
+)
+
+
+def _email_problem(relative: str, line: str) -> bool:
+    """True when the line carries an address the public tree may not contain."""
+    # Site footers already publish a contact mailto; that is not a leak (unchanged rule).
+    if EMAIL.search(line) and relative.startswith("docs/") and "mailto:" in line:
+        return False
+    # Extra allowance, any path: only the exact published contact mailto. Everything else is
+    # still checked after that exact string is removed.
+    return bool(EMAIL.search(ALLOWED_MAILTO.sub("", line)))
 
 
 def test_checkout_has_no_contact_address_or_mesh_markers():
@@ -33,9 +49,7 @@ def test_checkout_has_no_contact_address_or_mesh_markers():
             continue
         relative = path.relative_to(ROOT).as_posix()
         for line_no, line in enumerate(text.splitlines(), start=1):
-            # Site footers already publish a contact mailto; that is not a leak.
-            email = EMAIL.search(line)
-            if email and not (relative.startswith("docs/") and "mailto:" in line):
+            if _email_problem(relative, line):
                 problems.append(f"{relative}:{line_no} email")
             if IPV4.search(line):
                 problems.append(f"{relative}:{line_no} ip")
@@ -62,3 +76,33 @@ def _read(path: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return None
+
+
+def test_only_the_exact_contact_mailto_is_allowed_outside_docs():
+    ok = "mailto:vanhornsi" + _AT + "pm.me"
+    page = "security-selfcheck/demo/index.html"
+    assert not _email_problem(page, '<a href="' + ok + '">Email</a>')
+    assert not _email_problem("README.md", "Write to " + ok + ".")
+
+
+def test_other_addresses_and_near_misses_still_fail_outside_docs():
+    page = "security-selfcheck/demo/index.html"
+    bad = [
+        "mailto:someone" + _AT + "example.com",
+        "someone" + _AT + "example.com",
+        "vanhornsi" + _AT + "pm.me",  # the address without the exact mailto: form
+        "mailto:vanhornsi" + _AT + "pm.me.evil",
+        "mailto:vanhornsi" + _AT + "pm.mex",
+        "mailto:xvanhornsi" + _AT + "pm.me",
+        "mailto:vanhornsi" + _AT + "pm.me" + _AT + "evil.test",
+        "mailto:vanhornsi" + _AT + "pm.me and mailto:someone" + _AT + "example.com",
+    ]
+    for line in bad:
+        assert _email_problem(page, line), line
+        assert _email_problem("README.md", line), line
+
+
+def test_docs_rule_is_no_looser_than_before():
+    # Unchanged: a docs/ line with a mailto: is allowed; a bare address in docs/ still fails.
+    assert not _email_problem("docs/index.html", "mailto:someone" + _AT + "example.com")
+    assert _email_problem("docs/index.html", "contact someone" + _AT + "example.com")
