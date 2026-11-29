@@ -6,6 +6,16 @@ sovereign-m (formerly m-lite) is a small public demo of a local-first personal a
 
 The notes, the bots, and the prices are fiction. The program runs offline. Runtime dependencies are the Python standard library.
 
+## What's new
+
+- **2026-11-29 · vanhornsi.com audit fixes (pages).** The seven pages in `docs/pages/` (www, brand, landing, retail, security, request, video) were fixed against the 2026-11 vanhornsi.com site audit:
+  - Each page now has a `main` landmark, a skip link, a unique title and description, a canonical link, Open Graph and Twitter tags, a dark `color-scheme`, and a site icon. Footer links are underlined.
+  - Links between the seven pages are now relative and open in the same frame, so a visitor on a Carrd page keeps vanhornsi.com in the address bar. Home and Build still open at the top level.
+  - On the Request page, "Request help" no longer points back to the same page. It opens an email to the published contact address, and the page says what to include.
+  - The www page adds Organization and WebSite structured data (JSON-LD).
+  - The landing page lightbox no longer has an empty `img` tag, which fixes its one W3C error. All seven pages pass the W3C Nu checker with 0 errors.
+  - No CNAME file was added, and no custom-domain settings changed.
+
 ## Quickstart
 
 ```bash
