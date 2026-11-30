@@ -6,6 +6,11 @@ No SaaS agent. No telemetry. No root required. No pip packages. The script only 
 
 This module lives in [hodlmateo/sovereign-m](https://github.com/hodlmateo/sovereign-m) so a solo operator or a small shop can copy the same checks into their own systems without paying for a SIEM, an EDR dashboard, or a consultant just to interpret an alert.
 
+## What's new
+
+- **1.0.1 (2026-11-29):** `sha256_file` no longer leaves an atime footprint on the honeyfile. Under Linux `relatime`, a normal hash read updates `st_atime`, so `alert_if_accessed_within_hours` could flag the checker's own run as an intruder the next day. The hasher now opens with `O_NOATIME` when the kernel allows it and restores the original atime/mtime with `os.utime` if a read still changed atime. Prove it with `python3 security_selfcheck.py --atime-test` (uses a temporary decoy under `/tmp` only; a checker hash stays quiet, a real read still alerts).
+
+
 ## What it checks
 
 1. **Auth / SSH log rules (Sigma-inspired)** — looks for failed-login bursts and unexpected root SSH successes in readable auth logs or `journalctl`. If the log needs root, the check is skipped with a note — that is normal on many desktops.
@@ -13,7 +18,7 @@ This module lives in [hodlmateo/sovereign-m](https://github.com/hodlmateo/sovere
 3. **Listening ports & exposure** — uses `ss` (or `/proc/net`) and flags listeners bound beyond loopback or a mesh-VPN range (`<MESH_VPN_V4>`, the carrier-grade NAT block that mesh VPNs usually bind in). Expected ports go on `listen.exposed_ports_allowlist`.
 4. **Firewall & updates** — checks whether `ufw` is active (gracefully handles non-root) and whether security updates are waiting (`apt` / update-notifier).
 5. **Antivirus & YARA readiness** — checks that `clamscan` / `freshclam` (and optional `yara`) are installed, and that the ClamAV signature database is fresh.
-6. **Honeyfile canary** — verifies a decoy file you never open (`--canary` or `canary.path` + `canary.expected_sha256`). A hash change raises **ALERT**.
+6. **Honeyfile canary** — verifies a decoy file you never open (`--canary` or `canary.path` + `canary.expected_sha256`). A hash change raises **ALERT**. If you set `canary.alert_if_accessed_within_hours`, a recent atime (other than the checker's own hash) also raises **ALERT**.
 7. **Backup freshness** — checks a backup folder or marker file (`--backup-dir` or `backup.path`) and warns when it is older than `backup.max_age_hours` (default 48).
 
 Every `WARN`, `FAIL`, or `ALERT` prints a short remediation card a non-technical owner can follow.
@@ -26,6 +31,9 @@ python3 security_selfcheck.py
 
 # Prove the canary check actually alerts (harmless, uses /tmp only).
 python3 security_selfcheck.py --purple-test
+
+# Prove a checker hash does not trip the atime alert, and a real read still does.
+python3 security_selfcheck.py --atime-test
 
 # Machine-readable output for timers, dashboards, or a ticket.
 python3 security_selfcheck.py --json
@@ -61,7 +69,8 @@ Do not put real hostnames, personal paths, or private addresses in a rules file 
 ```bash
 mkdir -p "$HOME/.canary"
 echo 'decoy' > "$HOME/.canary/passwords-backup.txt"
-python3 -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" \
+# Use the tool's hasher so recording the baseline does not stamp atime:
+python3 -c "import sys; from security_selfcheck import sha256_file; print(sha256_file(__import__('pathlib').Path(sys.argv[1])))" \
   "$HOME/.canary/passwords-backup.txt"
 ```
 

@@ -8,6 +8,7 @@ The notes, the bots, and the prices are fiction. The program runs offline. Runti
 
 ## What's new
 
+- **2026-11-29:** `security-selfcheck` 1.0.1 — hashing a honeyfile no longer updates its atime, so `alert_if_accessed_within_hours` cannot flag the checker itself. Prove with `python3 security-selfcheck/security_selfcheck.py --atime-test`. See `security-selfcheck/README.md`.
 - **2026-11-29 · privacy test tightened.** In `tests/test_hygiene.py`, a `mailto:` line under `docs/` no longer passes on its own. On the site pages (`docs/index.html` and `docs/pages/*.html`), a `mailto:` line passes only when every address on it is exactly the published business address. Any other address fails, including in `mailto:` form, as do longer or prefixed look-alikes and a bare address in prose. The existing exact business `mailto:` allowance elsewhere and the one JSON-LD `"email"` line on `docs/pages/*.html` are unchanged. Four new tests cover this, and the old docs test now checks that another address in a `mailto:` fails.
 - **2026-11-29 · structured-data follow-up.** The JSON-LD `email` fields on the www page now hold the plain contact address (no `mailto:` prefix), as schema.org expects; `mailto:` links in the page are unchanged. The Request page now has JSON-LD too: a `ContactPage` for `https://request.vanhornsi.com/` that points to the same Vanhorn SI `Organization` (`https://www.vanhornsi.com/#org`), with the plain email and Englewood, FL, US. `tests/test_hygiene.py` now allows only that one whole-line JSON-LD `"email"` field with the published address, and only in `docs/pages/*.html`. Three new tests check that the line passes there and still fails in other paths, with another address, with a longer address, with two fields on one line, and as a bare address in prose.
 - **2026-11-29 · vanhornsi.com audit fixes (pages).** The seven pages in `docs/pages/` (www, brand, landing, retail, security, request, video) were fixed against the 2026-11 vanhornsi.com site audit:
@@ -255,6 +256,7 @@ python -m sovereign_m.selftest scan --check privesc
 ```bash
 python3 security-selfcheck/security_selfcheck.py
 python3 security-selfcheck/security_selfcheck.py --purple-test
+python3 security-selfcheck/security_selfcheck.py --atime-test
 python3 security-selfcheck/security_selfcheck.py --json
 ```
 

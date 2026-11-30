@@ -3,8 +3,8 @@
 """Sovereign Security Self-Check — a defensive, read-only audit for a Linux box you own.
 
 Pure Python 3 standard library. No pip packages, no root, no network calls,
-and no changes to the system except the optional --purple-test,
-which creates and deletes a temporary decoy under /tmp.
+and no changes to the system except the optional --purple-test
+and --atime-test, which create and delete a temporary decoy under /tmp.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 TOOL_NAME = "security-selfcheck"
 
 STATUS_ORDER = {
@@ -165,15 +165,47 @@ def expand_user_path(value: str | None) -> Path | None:
 
 
 def sha256_file(path: Path, max_bytes: int = 32 * 1024 * 1024) -> str:
+    """Return the SHA-256 of up to max_bytes without leaving an atime footprint.
+
+    A plain open/read updates st_atime under relatime (the Linux default) on
+    the first read after a write, and again once a day after that. The canary
+    check hashes the decoy every run and, when alert_if_accessed_within_hours
+    is set, would then flag its own read as an intruder on the next run.
+    Open with O_NOATIME when the kernel allows it (owner or CAP_FOWNER), and
+    always restore the original atime/mtime with os.utime if a read still
+    changed atime.
+    """
+    st = path.stat()
+    orig_atime_ns, orig_mtime_ns = st.st_atime_ns, st.st_mtime_ns
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        remaining = max_bytes
-        while remaining > 0:
-            chunk = handle.read(min(1024 * 1024, remaining))
-            if not chunk:
-                break
-            digest.update(chunk)
-            remaining -= len(chunk)
+    fd = None
+    try:
+        flags = os.O_RDONLY
+        noatime = getattr(os, "O_NOATIME", 0)
+        if noatime:
+            flags |= noatime
+        try:
+            fd = os.open(path, flags)
+        except OSError:
+            fd = os.open(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as handle:
+            fd = None
+            remaining = max_bytes
+            while remaining > 0:
+                chunk = handle.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                remaining -= len(chunk)
+    finally:
+        if fd is not None:
+            os.close(fd)
+        try:
+            st2 = path.stat()
+            if st2.st_atime_ns != orig_atime_ns:
+                os.utime(path, ns=(orig_atime_ns, orig_mtime_ns))
+        except OSError:
+            pass
     return digest.hexdigest()
 
 
@@ -1605,6 +1637,126 @@ def exit_code_for(findings: list[Finding]) -> int:
     return 0
 
 
+
+def run_atime_test(as_json: bool, color: bool) -> int:
+    """Prove a checker hash does not trip alert_if_accessed_within_hours, and a real read does.
+
+    Uses a temporary decoy under /tmp only. Never touches a live honeyfile and
+    never applies a lockdown.
+    """
+    print("Canary atime self-trip test")
+    print("===========================")
+    print(
+        "This creates a temporary decoy in /tmp, ages its atime past the alert "
+        "window, hashes it the way the checker does, and confirms that does not "
+        "raise ALERT. It then performs a normal read (or stamps atime if this "
+        "filesystem does not update atime) and confirms ALERT fires. The decoy "
+        "is deleted afterwards. Nothing else on the system is changed."
+    )
+    print()
+
+    handle = tempfile.NamedTemporaryFile(
+        prefix="sovereign-atime-",
+        suffix=".txt",
+        dir="/tmp",
+        delete=False,
+    )
+    path = Path(handle.name)
+    notes: list[str] = []
+    checker = real = cleanup = None
+    atime_preserved = False
+    kernel_updates_atime = False
+    try:
+        handle.write(b"sovereign-selfcheck atime decoy v1\n")
+        handle.flush()
+        handle.close()
+
+        now = time.time()
+        old_mtime = now - 72 * 3600
+        old_atime = now - 48 * 3600
+        os.utime(path, (old_atime, old_mtime))
+        before = path.stat()
+
+        expected = sha256_file(path)
+        after_hash = path.stat()
+        atime_preserved = abs(after_hash.st_atime_ns - before.st_atime_ns) < 1000
+        if atime_preserved:
+            notes.append("sha256_file left st_atime unchanged.")
+        else:
+            notes.append(
+                "sha256_file did not restore st_atime "
+                f"(before={before.st_atime:.3f}, after={after_hash.st_atime:.3f})."
+            )
+
+        rules = {"canary": {"alert_if_accessed_within_hours": 24}}
+        checker = check_canary(rules, path, expected, require_exists=True)
+        print_finding(checker, color=color, as_json=False)
+
+        # A real (non-checker) read. Under relatime this should stamp atime
+        # because the stamped atime is older than one day.
+        with path.open("rb") as handle2:
+            handle2.read()
+        after_read = path.stat()
+        kernel_updates_atime = after_read.st_atime_ns != after_hash.st_atime_ns
+        if kernel_updates_atime:
+            notes.append("A normal open/read updated st_atime (relatime or strictatime).")
+        else:
+            # noatime / nodiratime: the access signal is unavailable, same as
+            # the product warning. Stamp atime to simulate a real access so
+            # the ALERT path is still proven.
+            os.utime(path, (time.time(), after_hash.st_mtime))
+            notes.append(
+                "A normal open/read did not update st_atime (likely noatime). "
+                "Stamped atime to now to simulate a real access and prove the ALERT path."
+            )
+
+        real = check_canary(rules, path, expected, require_exists=True)
+        print_finding(real, color=color, as_json=False)
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"[WARN] Could not delete temporary decoy {path}: {exc}")
+
+    cleanup_ok = not path.exists()
+    cleanup = Finding(
+        check_id="atime_cleanup",
+        title="Temporary decoy cleanup",
+        status="OK" if cleanup_ok else "WARN",
+        summary="Temporary decoy in /tmp was removed." if cleanup_ok else f"Please delete {path} by hand.",
+        details=notes,
+    )
+    print_finding(cleanup, color=color, as_json=False)
+    print()
+
+    passed = (
+        checker is not None
+        and real is not None
+        and checker.status == "OK"
+        and real.status == "ALERT"
+        and atime_preserved
+        and cleanup_ok
+    )
+    if as_json:
+        payload = {
+            "tool": TOOL_NAME,
+            "version": VERSION,
+            "mode": "atime-test",
+            "result": "PASS" if passed else "FAIL",
+            "atime_preserved": atime_preserved,
+            "kernel_updates_atime": kernel_updates_atime,
+            "notes": notes,
+            "checks": [c.to_dict() for c in (checker, real, cleanup) if c is not None],
+        }
+        print(json.dumps(payload, indent=2, sort_keys=False))
+
+    if passed:
+        print("ATIME TEST PASS")
+        return 0
+    print("ATIME TEST FAIL")
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="security_selfcheck.py",
@@ -1622,6 +1774,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Harmless detection self-test: create, modify, and delete a /tmp canary and confirm an ALERT fires.",
     )
+    parser.add_argument(
+        "--atime-test",
+        action="store_true",
+        help=(
+            "Harmless canary self-trip test: confirm sha256_file does not trip "
+            "alert_if_accessed_within_hours, and that a real read still does."
+        ),
+    )
     parser.add_argument("--version", action="version", version=f"{TOOL_NAME} {VERSION}")
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     return parser
@@ -1635,13 +1795,15 @@ def main(argv: list[str] | None = None) -> int:
         rules = load_rules(rules_path)
     else:
         rules = {}
-        if not args.purple_test:
+        if not args.purple_test and not args.atime_test:
             print(f"Note: rules file not found at {rules_path}; using built-in defaults.", file=sys.stderr)
 
     color = (not args.no_color) and sys.stdout.isatty() and not args.json
 
     if args.purple_test:
         return run_purple_test(rules, as_json=args.json, color=color)
+    if args.atime_test:
+        return run_atime_test(as_json=args.json, color=color)
 
     canary = expand_user_path(args.canary) if args.canary else None
     backup = expand_user_path(args.backup_dir) if args.backup_dir else None
