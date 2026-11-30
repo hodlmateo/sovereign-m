@@ -35,13 +35,43 @@ ALLOWED_MAILTO = re.compile(
 ALLOWED_JSONLD_EMAIL = re.compile(r'^\s*"email":\s*"vanhornsi' + _AT + r'pm\.me",?\s*$')
 
 
+# The published business address, built in pieces like the patterns above.
+BUSINESS_ADDRESS = "vanhornsi" + _AT + "pm.me"
+
+
+def _is_site_page(relative: str) -> bool:
+    """The public site pages that publish the business contact link."""
+    return relative == "docs/index.html" or (
+        relative.startswith("docs/pages/") and relative.endswith(".html")
+    )
+
+
+def _only_business_address(line: str) -> bool:
+    """True when the line has at least one address and every address is exactly the business one."""
+    found = False
+    for match in EMAIL.finditer(line):
+        found = True
+        if match.group(0) != BUSINESS_ADDRESS:
+            return False
+        before = line[match.start() - 1] if match.start() > 0 else ""
+        after = line[match.end()] if match.end() < len(line) else ""
+        nxt = line[match.end() + 1] if match.end() + 1 < len(line) else ""
+        if before.isalnum() or before in "._%+-" or after.isalnum() or after in "_%+-@":
+            return False
+        if after == "." and nxt.isalnum():
+            return False
+    return found
+
+
 def _email_problem(relative: str, line: str) -> bool:
     """True when the line carries an address the public tree may not contain."""
     if (relative.startswith("docs/pages/") and relative.endswith(".html")
             and ALLOWED_JSONLD_EMAIL.match(line)):
         return False
-    # Site footers already publish a contact mailto; that is not a leak (unchanged rule).
-    if EMAIL.search(line) and relative.startswith("docs/") and "mailto:" in line:
+    # Site pages: a mailto: line passes only when every address on it is the business address
+    # (for example a contact link whose visible text is the same address). Any other address
+    # fails, including in mailto: form.
+    if _is_site_page(relative) and "mailto:" in line and _only_business_address(line):
         return False
     # Extra allowance, any path: only the exact published contact mailto. Everything else is
     # still checked after that exact string is removed.
@@ -110,8 +140,9 @@ def test_other_addresses_and_near_misses_still_fail_outside_docs():
 
 
 def test_docs_rule_is_no_looser_than_before():
-    # Unchanged: a docs/ line with a mailto: is allowed; a bare address in docs/ still fails.
-    assert not _email_problem("docs/index.html", "mailto:someone" + _AT + "example.com")
+    # Tightened 2026-11-29: a mailto: line in docs/ no longer passes on its own.
+    # A bare address in docs/ still fails.
+    assert _email_problem("docs/index.html", "mailto:someone" + _AT + "example.com")
     assert _email_problem("docs/index.html", "contact someone" + _AT + "example.com")
 
 
@@ -139,3 +170,34 @@ def test_jsonld_email_near_misses_still_fail_on_site_pages():
     for line in bad:
         assert _email_problem(page, line), line
     assert _email_problem("docs/index.html", "Write to vanhornsi" + _AT + "pm.me for help.")
+
+
+def test_business_mailto_passes_on_site_pages():
+    for page in ["docs/index.html", "docs/pages/www.html", "docs/pages/request.html"]:
+        assert not _email_problem(page, '<a href="mailto:' + BUSINESS_ADDRESS + '">Email</a>'), page
+        assert not _email_problem(
+            page, '<a href="mailto:' + BUSINESS_ADDRESS + '?subject=Hi">' + BUSINESS_ADDRESS + "</a>."
+        ), page
+
+
+def test_other_mailto_fails_in_docs():
+    for page in ["docs/index.html", "docs/pages/www.html", "docs/guardian.md"]:
+        assert _email_problem(page, '<a href="mailto:someone' + _AT + 'example.com">Email</a>'), page
+
+
+def test_business_mailto_near_misses_fail_on_site_pages():
+    page = "docs/pages/www.html"
+    bad = [
+        '<a href="mailto:' + BUSINESS_ADDRESS + '.evil">Email</a>',
+        '<a href="mailto:x' + BUSINESS_ADDRESS + '">Email</a>',
+        '<a href="mailto:other' + _AT + 'pm.me">Email</a>',
+        '<a href="mailto:' + BUSINESS_ADDRESS + '">Email</a> or someone' + _AT + "example.com",
+        '<a href="mailto:' + BUSINESS_ADDRESS + '">Email</a> <a href="mailto:someone' + _AT + 'example.com">x</a>',
+    ]
+    for line in bad:
+        assert _email_problem(page, line), line
+
+
+def test_bare_business_address_in_prose_still_fails_in_docs():
+    for page in ["docs/index.html", "docs/pages/www.html", "docs/guardian.md"]:
+        assert _email_problem(page, "Write to " + BUSINESS_ADDRESS + " for help."), page
