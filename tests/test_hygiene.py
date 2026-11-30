@@ -31,8 +31,15 @@ ALLOWED_MAILTO = re.compile(
 )
 
 
+# Exact JSON-LD email line on the framed site pages: only the published contact address.
+ALLOWED_JSONLD_EMAIL = re.compile(r'^\s*"email":\s*"vanhornsi' + _AT + r'pm\.me",?\s*$')
+
+
 def _email_problem(relative: str, line: str) -> bool:
     """True when the line carries an address the public tree may not contain."""
+    if (relative.startswith("docs/pages/") and relative.endswith(".html")
+            and ALLOWED_JSONLD_EMAIL.match(line)):
+        return False
     # Site footers already publish a contact mailto; that is not a leak (unchanged rule).
     if EMAIL.search(line) and relative.startswith("docs/") and "mailto:" in line:
         return False
@@ -106,3 +113,29 @@ def test_docs_rule_is_no_looser_than_before():
     # Unchanged: a docs/ line with a mailto: is allowed; a bare address in docs/ still fails.
     assert not _email_problem("docs/index.html", "mailto:someone" + _AT + "example.com")
     assert _email_problem("docs/index.html", "contact someone" + _AT + "example.com")
+
+
+JSONLD_OK = '   "email": "vanhornsi' + _AT + 'pm.me",'
+
+
+def test_jsonld_email_line_is_allowed_on_site_pages():
+    assert not _email_problem("docs/pages/www.html", JSONLD_OK)
+    assert not _email_problem("docs/pages/request.html", JSONLD_OK.rstrip(","))
+
+
+def test_jsonld_email_line_still_fails_outside_site_pages():
+    for path in ["README.md", "sovereign_m/cli.py", "docs/index.html", "docs/pages/notes.md"]:
+        assert _email_problem(path, JSONLD_OK), path
+
+
+def test_jsonld_email_near_misses_still_fail_on_site_pages():
+    page = "docs/pages/www.html"
+    bad = [
+        '   "email": "someone' + _AT + 'example.com",',
+        '   "email": "vanhornsi' + _AT + 'pm.me.evil",',
+        '   "email": "vanhornsi' + _AT + 'pm.me", "x": "other' + _AT + 'example.com",',
+        "Write to vanhornsi" + _AT + "pm.me for help.",
+    ]
+    for line in bad:
+        assert _email_problem(page, line), line
+    assert _email_problem("docs/index.html", "Write to vanhornsi" + _AT + "pm.me for help.")
