@@ -8,6 +8,7 @@ The notes, the bots, and the prices are fiction. The program runs offline. Runti
 
 ## What's new
 
+- **2026-11-29 · structured-data follow-up.** The JSON-LD `email` fields on the www page now hold the plain contact address (no `mailto:` prefix), as schema.org expects; `mailto:` links in the page are unchanged. The Request page now has JSON-LD too: a `ContactPage` for `https://request.vanhornsi.com/` that points to the same Vanhorn SI `Organization` (`https://www.vanhornsi.com/#org`), with the plain email and Englewood, FL, US. `tests/test_hygiene.py` now allows only that one whole-line JSON-LD `"email"` field with the published address, and only in `docs/pages/*.html`. Three new tests check that the line passes there and still fails in other paths, with another address, with a longer address, with two fields on one line, and as a bare address in prose.
 - **2026-11-29 · vanhornsi.com audit fixes (pages).** The seven pages in `docs/pages/` (www, brand, landing, retail, security, request, video) were fixed against the 2026-11 vanhornsi.com site audit:
   - Each page now has a `main` landmark, a skip link, a unique title and description, a canonical link, Open Graph and Twitter tags, a dark `color-scheme`, and a site icon. Footer links are underlined.
   - Links between the seven pages are now relative and open in the same frame, so a visitor on a Carrd page keeps vanhornsi.com in the address bar. Home and Build still open at the top level.
