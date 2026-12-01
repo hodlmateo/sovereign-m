@@ -6,6 +6,10 @@ sovereign-m (formerly m-lite) is a small public demo of a local-first personal a
 
 The notes, the bots, and the prices are fiction. The program runs offline. Runtime dependencies are the Python standard library.
 
+## What's new
+
+- **2026-11-28 · selftest PEM fixture split.** The redaction test in `tests/test_selftest.py` still uses the same runtime fake PEM stub, but the header is now assembled from split strings so no secret-shaped key block appears in the source. No other test fixtures needed the same treatment.
+
 ## Quickstart
 
 ```bash
