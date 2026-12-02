@@ -21,4 +21,5 @@ ask-m = "sovereign_m.cli:console_main"
 where = ["."]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "m_trader/tests"]
+pythonpath = ["."]
