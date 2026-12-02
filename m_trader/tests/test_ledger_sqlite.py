@@ -7,14 +7,18 @@ import pytest
 
 from m_trader.adapters.ledger_sqlite import (
     action_side,
+    block_key_from_executed,
     connect_readonly,
     executed_flag,
     mean_confidence,
+    normalize_block_reason,
+    parse_final,
     parse_votes,
     read_ledger,
 )
 from m_trader.tests.ledger_fixtures import (
-    POSITIONS_SQL, T0, closes, decision, make_db, position, scenario,
+    POSITIONS_SQL, T0, closes, decision, desk_votes, entry_votes, final_json, make_db,
+    position, scenario,
 )
 
 
@@ -152,6 +156,8 @@ def test_text_in_a_number_column_becomes_none(tmp_path):
     ("[]", "ok", 0),
     ('[{"voter": "a", "direction": 1, "confidence": 0.5}]', "ok", 1),
     ('{"a": {"direction": "short", "conf": 0.2}, "b": {"side": -1}}', "ok", 2),
+    ('{"roles":[{"role":"listener","vote":"hold"},{"role":"sizer","vote":"buy"}]}', "ok", 2),
+    ('{"pattern":{"action":"HOLD","reason":"x","provider":"rules"}}', "ok", 1),
     ('{"a": 0.5}', "malformed", None),
     ("42", "malformed", None),
     ("null", "malformed", None),
@@ -194,11 +200,77 @@ def test_action_side_and_executed_flag():
         assert action_side(value) == side, value
     for value in (None, True, "maybe", float("nan")):
         assert action_side(value) is None, value
+    bought = '{"action":"BUY","score":1.5,"reason":"scored sum"}'
+    assert action_side(bought) == 1
+    assert action_side('{"action":"HOLD"}') == 0
+    assert action_side('{"action":"SELL"}') == -1
+    assert action_side("not a side") is None
     for value, flag in [(1, True), (0, False), ("yes", True), ("no", False), ("", False),
-                        (True, True), (False, False)]:
+                        ("none", False), (True, True), (False, False)]:
         assert executed_flag(value) is flag, value
-    for value in (None, "long", 2, -1):
+    for value in (None, "long", "BUY (full)", "skipped: cooldown until 08:11", 2, -1):
         assert executed_flag(value) is None, value
+
+
+def test_block_keys_strip_clock_times_and_keep_the_reason():
+    assert normalize_block_reason("quiet window 03:10-04:45 ET") == "quiet window"
+    assert normalize_block_reason("quiet window 02:20-02:45 ET") == "quiet window"
+    assert normalize_block_reason("cooldown until 08:11") == "cooldown"
+    assert normalize_block_reason("already holding") == "already holding"
+    assert normalize_block_reason("btc 1h trend falling") == "btc 1h trend falling"
+    assert block_key_from_executed("skipped: cooldown until 08:11", 1) == "cooldown"
+    assert block_key_from_executed("none", 1) == "none"
+    assert block_key_from_executed("none", 0) is None
+    assert block_key_from_executed("BUY (full)", 1) is None
+    assert block_key_from_executed(0, 1) is None
+
+
+def test_real_desk_rows_keep_score_cost_and_role_votes(tmp_path):
+    series = closes()
+    schema = [
+        "CREATE TABLE positions (symbol TEXT, qty REAL, entry_price REAL, cost REAL, "
+        "opened_at REAL, status TEXT, closed_at REAL, exit_price REAL, proceeds REAL, "
+        "pnl REAL, close_reason TEXT, entry_votes TEXT)",
+        "CREATE TABLE decisions (ts REAL, symbol TEXT, votes TEXT, final TEXT, executed TEXT)",
+    ]
+    positions = [{
+        "symbol": "BTCUSDT", "qty": 0.001, "entry_price": series[10], "cost": 10.0,
+        "opened_at": T0 + 10 * 3600, "status": "closed", "closed_at": T0 + 14 * 3600,
+        "exit_price": series[14], "proceeds": 9.5, "pnl": -0.5, "close_reason": "time",
+        "entry_votes": entry_votes([
+            ("listener", "hold"), ("sizer", "buy"), ("skeptic", "veto"),
+        ]),
+    }]
+    decisions = [
+        {"ts": T0 + 10 * 3600, "symbol": "BTCUSDT",
+         "votes": desk_votes({"pattern": "HOLD", "convergence": "SELL"}),
+         "final": final_json("BUY", score=-2.5, reason="scored sum -2.50. No long to close."),
+         "executed": "skipped: quiet window 03:10-04:45 ET"},
+        {"ts": T0 + 11 * 3600, "symbol": "BTCUSDT", "votes": desk_votes({"pattern": "BUY"}),
+         "final": "HOLD", "executed": "none"},
+        {"ts": T0 + 12 * 3600, "symbol": "ETHUSDT", "votes": "{}",
+         "final": final_json("BUY", score=1.25), "executed": "none"},
+    ]
+    data = read_ledger(make_db(tmp_path / "desk.db", schema=schema,
+                               positions=positions, decisions=decisions))
+    pos = data.positions[0]
+    assert pos.status == "closed" and pos.is_closed
+    assert pos.cost == 10.0 and pos.proceeds == 9.5 and pos.pnl == -0.5
+    by_role = {vote.voter: vote for vote in pos.entry_votes}
+    assert by_role["listener"].direction == 0 and by_role["listener"].confidence is None
+    assert by_role["sizer"].direction == 1
+    assert by_role["skeptic"].veto and by_role["skeptic"].direction is None
+    assert data.malformed_position_votes == 0 and data.malformed_decision_votes == 0
+    blocked = data.decisions[0]
+    action, score, reason = parse_final(blocked.final)
+    assert action == "BUY" and score == -2.5 and "No long to close" in reason
+    assert blocked.block_key == "quiet window" and blocked.score == -2.5
+    held = next(item for item in data.decisions if item.symbol == "BTCUSDT" and item.ts != blocked.ts)
+    assert held.block_key is None and action_side(held.final) == 0
+    missed = next(item for item in data.decisions if item.symbol == "ETHUSDT")
+    assert missed.block_key == "none" and missed.score == 1.25
+    pattern = next(vote for vote in blocked.votes if vote.voter == "pattern")
+    assert pattern.direction == 0 and pattern.confidence is None
 
 
 def test_positions_and_decisions_come_back_in_time_order(tmp_path):

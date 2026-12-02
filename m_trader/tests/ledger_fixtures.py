@@ -102,6 +102,34 @@ def decision(bar, side, *, reason, executed=0, symbol="AAA", votes=None) -> dict
     }
 
 
+def final_json(action, score=0.0, reason="scored sum"):
+    """A ``decisions.final`` object in the desk's real shape."""
+    return json.dumps({
+        "action": action,
+        "size_usd": 0.0,
+        "expected_move_pct": 0.0,
+        "exit_reason": None,
+        "vol_ok": True,
+        "vol_blocked": False,
+        "strategy": "scored",
+        "score": score,
+        "reason": reason,
+    })
+
+
+def desk_votes(actions: dict) -> str:
+    """``decisions.votes``: voter name to ``{action, reason, provider}``."""
+    return json.dumps({
+        name: {"action": action, "reason": "sample", "label": "hybrid rules", "provider": "rules"}
+        for name, action in actions.items()
+    })
+
+
+def entry_votes(pairs) -> str:
+    """``positions.entry_votes``: roles with a vote and no confidence."""
+    return json.dumps({"roles": [{"role": role, "vote": vote} for role, vote in pairs]})
+
+
 def forward(series, bar):
     return series[bar + HORIZON] / series[bar] - 1.0
 

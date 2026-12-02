@@ -9,7 +9,8 @@ from m_trader.adapters.prices import load_candles
 from m_trader.eval import report as rpt
 from m_trader.eval.report import build_report, main
 from m_trader.tests.ledger_fixtures import (
-    closes, decision, make_db, position, scenario, write_candles,
+    T0, STEP, closes, decision, desk_votes, entry_votes, final_json, make_db, position,
+    scenario, write_candles,
 )
 
 
@@ -54,23 +55,34 @@ def test_veto_forward_return_matches_a_hand_computation(world):
     assert HORIZON == 10
 
 
-def test_calibration_buckets_show_n_ece_and_brier(world):
+def test_role_buy_votes_replace_confidence_calibration(world):
     text = build_report(read_ledger(world.ledger), load_candles(world.candles))
-    assert "Closed positions: 62. Used: 60." in text
+    assert "Vote JSON skipped as malformed:" in text.split("## Inputs")[0]
+    assert "Blocked by: no blocked decisions." in text
+    assert "Closed positions: 62. Roles read on 60." in text
     assert "1 with no entry votes, 1 with malformed vote JSON" in text
-    assert "| 0.80 to 1.00 | 12 | 0.95 | 91.7% | +0.03 |" in text
-    assert "- ECE: 0.020." in text
-    assert "- Brier score: 0.174. Always guessing the overall win rate scores 0.247." in text
-    assert "the confidence number scores better than guessing the win rate" in text
+    assert "no ECE and no Brier score" in text
+    assert "| skeptic | 60 | 33 | 55.0% |" in text
+    assert "| trend | 60 | 33 | 55.0% |" in text
+    assert "| idle | 0 | 0 | n/a |" in text
+    assert "No closed position has a decision score in that window." in text
+    assert "ECE:" not in text and "Brier score:" not in text
 
 
 def test_control_section_has_random_buy_and_hold_and_labelled_costs(world):
     text = build_report(read_ledger(world.ledger), load_candles(world.candles))
     assert "Costs: 0.20% per round trip. Assumed, not venue figures." in text
     assert "(assumed, not venue figures)" in text
-    assert "| Symbol | N trades | Strategy | Desk D (realized) | Buy-and-hold | Random mean |" in text
-    assert "| AAA | 62 |" in text
-    assert "AAA: N=62, hold 4 candles. Percentile" in text
+    assert ("| Symbol | Comparison | N trades | Strategy | Desk D (realized) | "
+            "Buy-and-hold | Random mean | Percentile |") in text
+    assert "| AAA | long-only | 62 |" in text
+    assert "| AAA | random side (includes shorts) | 62 |" in text
+    assert "AAA: N=62, hold 240 minutes. Percentile" in text
+    assert "Ledger totals: 62 closed trades, 35 wins, summed pnl +8.0000 dollars." in text
+    assert "coarser than the hold" not in text
+    long_row = next(line for line in text.splitlines() if line.startswith("| AAA | long-only |"))
+    cells = [cell.strip() for cell in long_row.strip("|").split("|")]
+    assert cells[5].endswith("%") and cells[5] != "n/a"
 
 
 def test_desk_d_is_shown_alongside_when_given(world):
@@ -80,6 +92,9 @@ def test_desk_d_is_shown_alongside_when_given(world):
     without = build_report(ledger, candles)
     assert "12 trades, " in with_d and "12 trades, " not in without
     assert "Desk D (`deskd.db`) recorded pnl: +0.00 over 12 closed positions." in with_d
+    assert "compounded full-size price moves" in with_d
+    assert "not the ledger's 0.00 dollars." in with_d
+    assert "compounded full-size price moves" not in without
     assert "Desk D is one real run, not a chance distribution." in with_d
     assert "Control ledger (Desk D)" in with_d and "Control ledger" not in without
 
@@ -88,7 +103,9 @@ def test_small_n_says_so_instead_of_concluding(world):
     text = build_report(read_ledger(world.ledger), load_candles(world.candles), min_n=100)
     assert text.count("is too small to conclude") >= 4
     assert "Helped" not in text and "Cost money" not in text
-    assert "N=62, hold 4 candles. Percentile" in text and "N is too small to conclude." in text
+    assert "N=62, hold 240 minutes. Percentile" in text and "N is too small to conclude." in text
+    assert "the random mean of " in text
+    assert "worse than random" not in text
 
 
 def test_an_empty_ledger_gives_a_clear_no_data_report(tmp_path):
@@ -217,9 +234,87 @@ def test_a_veto_near_the_end_of_the_prices_has_no_look_ahead(tmp_path):
     ("long", "maybe", (None, "unknown")),
     ("buy", "no", (1, "vetoed")),
     ("sell", "yes", (None, "executed")),
+    ('{"action":"BUY","score":1.0}', "none", (1, "vetoed")),
+    ('{"action":"HOLD","score":0.0}', "none", (None, "no_direction")),
+    ('{"action":"BUY","score":1.0}', "BUY (full)", (None, "executed")),
+    ('{"action":"SELL","score":-2.0}', "SELL (full)", (None, "executed")),
+    ('{"action":"BUY","score":1.0}', "SELL (full)", (1, "vetoed")),
+    ('{"action":"BUY","score":1.0}', "skipped: cooldown until 08:11", (1, "vetoed")),
+    ('{"action":"HOLD"}', "skipped: already holding", (None, "no_direction")),
 ])
 def test_final_versus_executed_is_read_in_every_format(final, executed, expected):
     assert rpt._vetoed_side(SimpleNamespace(final=final, executed=executed)) == expected
+
+
+def test_blocked_by_counts_and_score_buckets(tmp_path):
+    series = closes(80)
+    candles = write_candles(tmp_path / "c.csv", series, symbol="BTCUSDT")
+    schema = [
+        "CREATE TABLE positions (symbol TEXT, qty REAL, entry_price REAL, cost REAL, "
+        "opened_at REAL, status TEXT, closed_at REAL, exit_price REAL, proceeds REAL, "
+        "pnl REAL, close_reason TEXT, entry_votes TEXT)",
+        "CREATE TABLE decisions (ts REAL, symbol TEXT, votes TEXT, final TEXT, executed TEXT)",
+    ]
+    specs = [
+        (10, 1.5, True, [("listener", "buy"), ("sizer", "hold")]),
+        (20, 1.2, False, [("listener", "buy"), ("sizer", "buy")]),
+        (30, 2.5, True, [("listener", "hold"), ("sizer", "buy")]),
+        (40, -2.5, False, [("listener", "buy"), ("sizer", "buy")]),
+    ]
+    positions, decisions = [], []
+    for bar, score, win, roles in specs:
+        positions.append({
+            "symbol": "BTCUSDT", "qty": 1.0, "entry_price": series[bar], "cost": 10.0,
+            "opened_at": T0 + bar * STEP + 30, "status": "closed",
+            "closed_at": T0 + (bar + 4) * STEP, "exit_price": series[bar + 4],
+            "proceeds": 11.0 if win else 9.0, "pnl": 1.0 if win else -1.0,
+            "close_reason": "time", "entry_votes": entry_votes(roles),
+        })
+        decisions.append({
+            "ts": T0 + bar * STEP, "symbol": "BTCUSDT",
+            "votes": desk_votes({"pattern": "BUY"}),
+            "final": final_json("BUY", score=score), "executed": "BUY (full)",
+        })
+    # Open with only a BUY two hours earlier: outside the 15-minute window.
+    positions.append({
+        "symbol": "BTCUSDT", "qty": 1.0, "entry_price": series[70], "cost": 10.0,
+        "opened_at": T0 + 70 * STEP + 30, "status": "closed",
+        "closed_at": T0 + 74 * STEP, "exit_price": series[74],
+        "proceeds": 11.0, "pnl": 1.0, "close_reason": "time",
+        "entry_votes": entry_votes([("listener", "hold"), ("sizer", "hold")]),
+    })
+    decisions.append({
+        "ts": T0 + 68 * STEP, "symbol": "BTCUSDT", "votes": desk_votes({"pattern": "BUY"}),
+        "final": final_json("BUY", score=9.0), "executed": "none",
+    })
+    for executed in (
+        "skipped: already holding",
+        "skipped: already holding",
+        "skipped: quiet window 03:10-04:45 ET",
+        "skipped: quiet window 02:20-02:45 ET",
+        "skipped: cooldown until 08:11",
+        "none",
+    ):
+        decisions.append({
+            "ts": T0 + 5 * STEP, "symbol": "BTCUSDT", "votes": desk_votes({"pattern": "BUY"}),
+            "final": final_json("BUY", score=0.2), "executed": executed,
+        })
+    decisions.append({
+        "ts": T0 + 6 * STEP, "symbol": "BTCUSDT", "votes": "{broken",
+        "final": final_json("HOLD", score=0.0), "executed": "none",
+    })
+    ledger = make_db(tmp_path / "l.db", schema=schema, positions=positions, decisions=decisions)
+    text = build_report(read_ledger(ledger), load_candles(candles), runs=20)
+    assert "Vote JSON skipped as malformed: 1 (0 on positions, 1 on decisions)." in text
+    assert "Blocked by: already holding 2; none 2; quiet window 2; cooldown 1." in text
+    assert "9.00" not in text
+    assert "| listener | 3 | 1 | 33.3% |" in text
+    assert "| sizer | 3 | 1 | 33.3% |" in text
+    assert "| below -2 | 1 | 0 | 0.0% | -2.50 |" in text
+    assert "| 1 to 2 | 2 | 1 | 50.0% | 1.35 |" in text
+    assert "| 2 and above | 1 | 1 | 100.0% | 2.50 |" in text
+    assert "Matched to a score: 4." in text
+    assert "ECE:" not in text
 
 
 def test_reason_falls_back_to_the_vote_then_to_unspecified():
@@ -238,7 +333,8 @@ def test_control_says_why_when_it_cannot_be_built(tmp_path):
                    position(series, 14, hold=20), position(series, 16, hold=20)]
     ledger = make_db(tmp_path / "l.db", positions=overlapping)
     text = build_report(read_ledger(ledger), load_candles(candles))
-    assert "AAA: cannot build the control for 4 trades of 20 candles" in text
+    assert "cannot build the control for 4 trades" in text
+    assert "do not fit" in text
 
 
 def test_a_symbol_with_no_prices_is_called_out(tmp_path):
@@ -256,7 +352,157 @@ def test_short_trades_are_scored_in_their_own_direction(tmp_path):
     row.update(qty=-1.0)
     ledger = make_db(tmp_path / "l.db", positions=[row])
     text = build_report(read_ledger(ledger), load_candles(candles), cost=0.0)
-    assert "| AAA | 1 | +10.00% |" in text
+    assert "| AAA | long-only | 1 | +10.00% |" in text
+
+
+def _cells(line):
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
+def test_long_only_is_the_verdict_and_under_five_percent_is_worse(tmp_path):
+    """A flat strategy on a rising tape loses to long-only random and must say so."""
+    n_bars = 200
+    step = 900
+    series = [100.0 + i for i in range(n_bars)]
+    rows = []
+    for i, close in enumerate(series):
+        open_ = series[i - 1] if i else close
+        rows.append({
+            "ts": T0 + i * step, "open": open_, "high": max(open_, close),
+            "low": min(open_, close), "close": close, "symbol": "AAA",
+        })
+    candles = tmp_path / "c.csv"
+    import csv
+    with candles.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    positions = []
+    for i in range(40):
+        opened = T0 + i * 1800
+        positions.append({
+            "symbol": "AAA", "qty": 1.0, "entry_price": 100.0,
+            "opened_at": opened, "closed_at": opened + 900, "exit_price": 100.0,
+            "pnl": -1.0, "close_reason": "time", "entry_votes": None,
+        })
+    ledger = make_db(tmp_path / "l.db", positions=positions)
+    text = build_report(read_ledger(ledger), load_candles(candles), runs=80, seed=1, cost=0.0)
+    table = [line for line in text.splitlines() if line.startswith("| AAA |")]
+    assert table[0].startswith("| AAA | long-only |")
+    assert table[1].startswith("| AAA | random side (includes shorts) |")
+    long_pct = _cells(table[0])[-1]
+    side_pct = _cells(table[1])[-1]
+    assert long_pct != side_pct
+    verdict = next(line for line in text.splitlines() if line.startswith("- AAA: N=40"))
+    assert f"Percentile {long_pct}." in verdict
+    assert "worse than random" in verdict
+    assert "borderline worse than random" not in verdict
+    assert "the random mean of " in verdict
+    assert "not clearly better" not in text
+    assert "Ledger totals: 40 closed trades, 0 wins, summed pnl -40.0000 dollars." in text
+
+
+def _fake_control(**overrides):
+    fields = dict(
+        strategy=-0.1964, buy_and_hold=-0.2985, random_mean=-0.1150,
+        percentile=0.057, beats_random=False, beats_buy_and_hold=True,
+    )
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def test_every_verdict_says_below_or_above_the_random_mean():
+    below = rpt._control_verdict(_fake_control(), 41, "111.1", 30)
+    assert "below the random mean of -11.50%" in below
+    above = rpt._control_verdict(_fake_control(
+        strategy=0.02, random_mean=-0.01, buy_and_hold=0.05, beats_buy_and_hold=False,
+        percentile=0.20,
+    ), 40, "10", 30)
+    assert "above the random mean of -1.00%" in above
+    small = rpt._control_verdict(_fake_control(percentile=0.104), 25, "55.1", 30)
+    assert "below the random mean of -11.50%" in small
+    assert small.endswith("N is too small to conclude.")
+
+
+def test_both_lost_is_not_called_a_beat():
+    both = rpt._control_verdict(_fake_control(), 41, "111.1", 30)
+    assert "lost less than buy-and-hold (both lost money)" in both
+    assert "Beats buy-and-hold" not in both
+    made = rpt._control_verdict(_fake_control(
+        strategy=0.05, buy_and_hold=-0.02, beats_buy_and_hold=True,
+        random_mean=0.01, percentile=0.20,
+    ), 40, "10", 30)
+    assert "Beats buy-and-hold" in made
+    assert "both lost money" not in made
+    lost_more = rpt._control_verdict(_fake_control(
+        strategy=-0.40, buy_and_hold=-0.10, beats_buy_and_hold=False, percentile=0.20,
+    ), 40, "10", 30)
+    assert "lost less than buy-and-hold" not in lost_more
+    assert "Does not beat buy-and-hold" in lost_more
+
+
+def test_percentile_bands():
+    under = rpt._control_verdict(_fake_control(percentile=0.049), 40, "10", 30)
+    assert "worse than random" in under
+    assert "borderline worse than random" not in under
+    at_five = rpt._control_verdict(_fake_control(percentile=0.05), 40, "10", 30)
+    assert "borderline worse than random" in at_five
+    under_ten = rpt._control_verdict(_fake_control(percentile=0.099), 40, "10", 30)
+    assert "borderline worse than random" in under_ten
+    at_ten = rpt._control_verdict(_fake_control(percentile=0.10), 40, "10", 30)
+    assert "borderline worse than random" not in at_ten
+    assert "Not clearly better than random" in at_ten
+    small = rpt._control_verdict(_fake_control(percentile=0.011), 20, "66", 30)
+    assert "N is too small to conclude." in small
+    assert "worse than random" not in small
+    assert "borderline worse than random" not in small
+
+
+def test_buy_and_hold_uses_the_ledger_window_and_hides_when_uncovered(tmp_path):
+    import csv
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    series = [100.0] * 10 + [100.0 + (i - 10) * 10 for i in range(10, 21)] + [1000.0] * 10
+    candles = write_candles(tmp_path / "c.csv", series, symbol="AAA")
+    row = position(series, 10, hold=10)
+    row["entry_price"] = 100.0
+    row["exit_price"] = 110.0
+    ledger = make_db(tmp_path / "l.db", positions=[row])
+    text = build_report(read_ledger(ledger), load_candles(candles), cost=0.0, runs=5)
+    start = T0 + 10 * STEP + 60
+    end = T0 + 20 * STEP + 60
+    et = ZoneInfo("America/New_York")
+    start_s = datetime.fromtimestamp(start, et).strftime("%Y-%m-%d")
+    end_s = datetime.fromtimestamp(end, et).strftime("%Y-%m-%d")
+    assert f"Buy-and-hold window: {start_s} to {end_s}." in text
+    assert "+100.00%" in text
+    assert "+900.00%" not in text
+    late = tmp_path / "late.csv"
+    late_rows = []
+    for i, close in enumerate(series[15:], start=15):
+        open_ = series[i - 1]
+        late_rows.append({
+            "ts": T0 + i * STEP, "open": open_, "high": max(open_, close) * 1.001,
+            "low": min(open_, close) * 0.999, "close": close, "symbol": "AAA",
+        })
+    with late.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(late_rows[0]))
+        writer.writeheader()
+        writer.writerows(late_rows)
+    uncovered = build_report(read_ledger(ledger), load_candles(late), cost=0.0, runs=5)
+    assert f"candles do not cover {start_s} to {end_s}" in uncovered
+    assert "so buy-and-hold is n/a" in uncovered
+    assert "+100.00%" not in uncovered
+
+
+def test_a_coarse_candle_file_is_named(tmp_path):
+    series = closes(40)
+    candles = write_candles(tmp_path / "c.csv", series, symbol="AAA")
+    ledger = make_db(tmp_path / "l.db", positions=[position(series, 5, hold=1)])
+    text = build_report(read_ledger(ledger), load_candles(candles), runs=5)
+    assert "AAA: N=1, hold 60 minutes." in text
+    assert "candles are 60 minutes apart. The file is coarser than the hold." in text
 
 
 def test_report_sentences_stay_short(world):

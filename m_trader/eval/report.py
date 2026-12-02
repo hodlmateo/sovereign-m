@@ -1,4 +1,4 @@
-"""Read-only report: does the veto, the confidence number, and the strategy beat chance?
+"""Read-only report: does the veto, the score, and the strategy beat chance?
 
     python -m m_trader.eval.report --ledger LEDGER --prices CANDLES --out report.md
         [--control-ledger DESK_D_LEDGER] [--horizon 10] [--runs 1000] [--seed 0]
@@ -20,9 +20,11 @@ import re
 import sqlite3
 import statistics
 import sys
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from m_trader import DISCLAIMER
 from m_trader.adapters.ledger_sqlite import (
@@ -30,21 +32,27 @@ from m_trader.adapters.ledger_sqlite import (
     Position,
     action_side,
     executed_flag,
-    mean_confidence,
     read_ledger,
 )
-from m_trader.adapters.prices import Candle, Candles, PriceFileError, load_candles
-from m_trader.eval.calibration import (
-    brier_score,
-    calibration_buckets,
-    expected_calibration_error,
+from m_trader.adapters.prices import Candles, PriceFileError, load_candles
+from m_trader.eval.control import (
+    candle_interval,
+    compare_timed,
+    compound,
+    covers_window,
 )
-from m_trader.eval.control import compare, compound
 from m_trader.eval.counterfactual import CounterfactualLog, Outcome, summarize
 
 DEFAULT_COST = 0.002
 Z_SIGNIFICANT = 2.0
 BEAT_RANDOM = 0.95
+WORSE_THAN_RANDOM = 0.05
+BORDERLINE_WORSE = 0.10
+SCORE_WINDOW_S = 15 * 60
+ET = ZoneInfo("America/New_York")
+LONG_ONLY = "long-only"
+RANDOM_SIDE = "random side (includes shorts)"
+_FILL = re.compile(r"^(buy|sell)\b", re.IGNORECASE)
 
 
 def _pct(value: float | None, signed: bool = True) -> str:
@@ -96,6 +104,7 @@ def build_report(
         "any other desk or any future run.",
         "",
     ]
+    lines += _head(ledger, control)
     lines += _inputs(ledger, candles, control, ledger_name, control_name,
                      horizon, runs, seed, cost, min_n)
     if not ledger.closed_positions and not ledger.decisions:
@@ -105,6 +114,46 @@ def build_report(
     lines += _calibration_section(ledger, n_buckets, min_n)
     lines += _control_section(ledger, control, candles, control_name, runs, seed, cost, min_n)
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _dollars(value: float) -> str:
+    return f"{value:+.4f}"
+
+
+def _totals_line(label: str, ledger: Ledger) -> str:
+    """Closed-trade count, wins, and summed pnl, straight from ``positions.pnl``."""
+    closed = ledger.closed_positions
+    wins = sum(1 for position in closed if position.pnl is not None and position.pnl > 0)
+    summed = sum(position.pnl for position in closed if position.pnl is not None)
+    return (f"{label}: {len(closed)} closed trades, {wins} wins, "
+            f"summed pnl {_dollars(summed)} dollars.")
+
+
+def _head(ledger: Ledger, control: Ledger | None = None) -> list[str]:
+    """Ledger totals, then malformed-vote and blocked-by counts."""
+    lines = [_totals_line("Ledger totals", ledger)]
+    if control is not None:
+        lines.append(_totals_line("Desk D totals", control))
+    bad = ledger.malformed_position_votes + ledger.malformed_decision_votes
+    lines.append(
+        f"Vote JSON skipped as malformed: {bad}"
+        f" ({ledger.malformed_position_votes} on positions,"
+        f" {ledger.malformed_decision_votes} on decisions)."
+    )
+    counts: dict[str, int] = {}
+    for decision in ledger.decisions:
+        if decision.block_key:
+            counts[decision.block_key] = counts.get(decision.block_key, 0) + 1
+    if counts:
+        parts = [
+            f"{name} {counts[name]}"
+            for name in sorted(counts, key=lambda name: (-counts[name], name))
+        ]
+        lines.append("Blocked by: " + "; ".join(parts) + ".")
+    else:
+        lines.append("Blocked by: no blocked decisions.")
+    lines.append("")
+    return lines
 
 
 def _inputs(ledger, candles, control, ledger_name, control_name,
@@ -139,10 +188,6 @@ def _inputs(ledger, candles, control, ledger_name, control_name,
     problems = list(ledger.notes)
     if control is not None:
         problems += [f"control: {note}" for note in control.notes]
-    bad_votes = ledger.malformed_position_votes + ledger.malformed_decision_votes
-    lines.append(f"- Vote JSON skipped as malformed: {bad_votes}"
-                 f" ({ledger.malformed_position_votes} on positions,"
-                 f" {ledger.malformed_decision_votes} on decisions).")
     for note in problems:
         lines.append(f"- Ledger note: {note}.")
     return lines
@@ -159,6 +204,9 @@ def _reason_key(text: str) -> str:
 
 
 def _decision_reason(decision) -> str:
+    key = getattr(decision, "block_key", None)
+    if key:
+        return key
     if decision.reason:
         return _reason_key(decision.reason)
     for vote in decision.votes or ():
@@ -168,10 +216,28 @@ def _decision_reason(decision) -> str:
     return "unspecified"
 
 
+def _is_skipped(value) -> bool:
+    return isinstance(value, str) and value.strip().lower().startswith("skipped:")
+
+
+def _fill_side(value) -> int | None:
+    """``BUY (full)`` or ``SELL (full)`` as a side. Other text is not a fill."""
+    if not isinstance(value, str) or "full" not in value.lower():
+        return None
+    match = _FILL.match(value.strip())
+    if match is None:
+        return None
+    return 1 if match.group(1).lower() == "buy" else -1
+
+
 def _vetoed_side(decision) -> tuple[int | None, str]:
     final = action_side(decision.final)
     if final is None:
         return None, "unknown"
+    if _is_skipped(decision.executed):
+        if final == 0:
+            return None, "no_direction"
+        return final, "vetoed"
     if final == 0:
         return None, "no_direction"
     flag = executed_flag(decision.executed)
@@ -179,6 +245,9 @@ def _vetoed_side(decision) -> tuple[int | None, str]:
         return None, "executed"
     if flag is False:
         return final, "vetoed"
+    fill = _fill_side(decision.executed)
+    if fill is not None:
+        return (None, "executed") if fill == final else (final, "vetoed")
     executed = action_side(decision.executed)
     if executed is None:
         return None, "unknown"
@@ -211,8 +280,7 @@ def _veto_section(ledger: Ledger, candles: Candles, horizon: int, min_n: int) ->
         if index < 0 or decision.ts > stamps[key][-1]:
             outside += 1
             continue
-        log.log_veto(key, index, side, closes[key][index], _decision_reason(decision),
-                     mean_confidence(decision.votes) or 0.0)
+        log.log_veto(key, index, side, closes[key][index], _decision_reason(decision), 0.0)
     lines.append(
         f"Decisions read: {len(ledger.decisions)}. Executed as decided: {counts['executed']}. "
         f"Decided to hold: {counts['no_direction']}. Cannot tell: {counts['unknown']}. "
@@ -283,7 +351,7 @@ def _veto_verdict(summary, values: Sequence[float], min_n: int) -> str:
             "That is within the noise.")
 
 
-# ---- 2. calibration --------------------------------------------------------------------
+# ---- 2. role votes and score buckets ---------------------------------------------------
 
 def _wins(position: Position) -> bool | None:
     if position.pnl is not None:
@@ -293,77 +361,140 @@ def _wins(position: Position) -> bool | None:
     return position.side * (position.exit_price - position.entry_price) > 0
 
 
+def _score_band(score: float) -> str:
+    """Fixed bands. Score is not a probability, so these are not 0-1 confidence bins."""
+    edges = (
+        (-2.0, "below -2"),
+        (-1.0, "-2 to -1"),
+        (0.0, "-1 to 0"),
+        (1.0, "0 to 1"),
+        (2.0, "1 to 2"),
+    )
+    for edge, label in edges:
+        if score < edge:
+            return label
+    return "2 and above"
+
+
+def _entry_score(position: Position, ledger: Ledger) -> float | None:
+    """Score of the latest same-side decision in the 15 minutes before the open."""
+    side = position.side
+    if side not in (1, -1) or position.opened_at is None or not position.symbol:
+        return None
+    best_ts: float | None = None
+    best_score: float | None = None
+    for decision in ledger.decisions:
+        if decision.score is None or decision.symbol != position.symbol or decision.ts is None:
+            continue
+        if action_side(decision.final) != side:
+            continue
+        gap = position.opened_at - decision.ts
+        if gap < 0 or gap > SCORE_WINDOW_S:
+            continue
+        if best_ts is None or decision.ts >= best_ts:
+            best_ts = decision.ts
+            best_score = decision.score
+    return best_score
+
+
 def _calibration_section(ledger: Ledger, n_buckets: int, min_n: int) -> list[str]:
-    lines = ["", "## 2. Is the confidence number honest?", ""]
+    """Role buy-votes and score buckets. ``n_buckets`` is unused: bands are fixed.
+
+    Entry votes on the desk have no confidence, so this is not a calibration curve.
+    """
+    del n_buckets
+    lines = ["", "## 2. Do the entry votes and the score line up with wins?", ""]
     closed = ledger.closed_positions
     if not closed:
         return lines + ["**No data.** The ledger has no closed positions."]
-    samples: list[tuple[float, bool]] = []
-    no_votes = malformed = no_conf = no_result = 0
+    no_votes = malformed = no_result = 0
+    role_buy: dict[str, list[int]] = {}
+    role_seen: set[str] = set()
+    used = 0
     for position in closed:
         if position.votes_status == "malformed":
             malformed += 1
             continue
-        if position.votes_status == "none":
+        if position.votes_status != "ok" or not position.entry_votes:
             no_votes += 1
-            continue
-        confidence = mean_confidence(position.entry_votes)
-        if confidence is None:
-            no_conf += 1
             continue
         won = _wins(position)
         if won is None:
             no_result += 1
             continue
-        samples.append((confidence, won))
+        used += 1
+        for vote in position.entry_votes:
+            name = vote.voter or "(unnamed)"
+            role_seen.add(name)
+            if vote.direction != 1:
+                continue
+            wins, count = role_buy.get(name, [0, 0])
+            role_buy[name] = [wins + int(won), count + 1]
     lines.append(
-        f"Closed positions: {len(closed)}. Used: {len(samples)}. Left out: {no_votes} with no "
-        f"entry votes, {malformed} with malformed vote JSON, {no_conf} with no confidence, "
-        f"{no_result} with no result."
+        f"Closed positions: {len(closed)}. Roles read on {used}. Left out: {no_votes} with no "
+        f"entry votes, {malformed} with malformed vote JSON, {no_result} with no result."
     )
-    if not samples:
-        return lines + ["", "**No data.** No closed position has usable entry votes."]
-    wins = sum(1 for _, won in samples if won)
-    base = wins / len(samples)
     lines += [
         "",
-        "Confidence is the mean confidence of the votes that took a side at entry. "
-        "A win is a closed position with pnl above zero.",
+        "A buy vote is an entry vote of buy or long. N is how many closed trades carried "
+        "that vote. A win is pnl above zero. These votes have no confidence number.",
         "",
     ]
-    rows = []
-    for bucket in calibration_buckets(samples, n_buckets):
-        rows.append([
-            f"{bucket.low:.2f} to {bucket.high:.2f}",
-            bucket.count,
-            "n/a" if bucket.mean_confidence is None else f"{bucket.mean_confidence:.2f}",
-            _pct(bucket.win_rate, signed=False),
-            "n/a" if bucket.gap is None else f"{bucket.gap:+.2f}",
-        ])
-    lines += _table(["Confidence", "N", "Mean confidence", "Win rate", "Confidence minus win rate"],
-                    rows)
-    ece = expected_calibration_error(samples, n_buckets)
-    brier = brier_score(samples)
-    baseline = base * (1.0 - base)
-    lines += [
-        "",
-        f"- Win rate overall: {_pct(base, signed=False)} on N={len(samples)}.",
-        f"- ECE: {ece:.3f}. Zero is perfect. It is the average gap between confidence "
-        "and win rate.",
-        f"- Brier score: {brier:.3f}. Always guessing the overall win rate scores "
-        f"{baseline:.3f}. Lower is better.",
-    ]
-    if len(samples) < min_n:
-        lines.append(f"- Verdict: N={len(samples)} is too small to conclude.")
-    elif brier < baseline:
-        lines.append("- Verdict: the confidence number scores better than guessing the win rate.")
+    if not role_seen:
+        lines.append("**No data.** No closed position has a readable entry vote.")
     else:
-        lines.append("- Verdict: the confidence number scores no better than guessing the win rate.")
-    thin = [f"{b.low:.2f} to {b.high:.2f}" for b in calibration_buckets(samples, n_buckets)
-            if 0 < b.count < max(5, min_n // 3)]
-    if thin:
-        lines.append("- Buckets with very few trades, so read their win rate loosely: "
-                     + ", ".join(thin) + ".")
+        rows = []
+        for name in sorted(role_seen):
+            wins, count = role_buy.get(name, [0, 0])
+            rate = None if count == 0 else wins / count
+            rows.append([name, count, wins, _pct(rate, signed=False)])
+        lines += _table(["Role", "Buy votes (N)", "Wins", "Win rate"], rows)
+        thin = [name for name in sorted(role_seen) if 0 < role_buy.get(name, [0, 0])[1] < min_n]
+        if thin:
+            lines.append("")
+            lines.append(
+                "- Buy-vote N is too small to conclude for: " + ", ".join(thin) + "."
+            )
+    matched: list[tuple[float, bool]] = []
+    unmatched = 0
+    for position in closed:
+        score = _entry_score(position, ledger)
+        won = _wins(position)
+        if score is None or won is None:
+            unmatched += 1
+            continue
+        matched.append((score, won))
+    lines += [
+        "",
+        "Score is final.score on the latest same-side decision in the 15 minutes before "
+        "the open. It is not a probability, so this table has no ECE and no Brier score.",
+        "",
+        f"Matched to a score: {len(matched)}. No score in that window, or no result: {unmatched}.",
+    ]
+    if not matched:
+        lines += ["", "**No data.** No closed position has a decision score in that window."]
+        return lines
+    bands: dict[str, list[tuple[float, bool]]] = {}
+    for score, won in matched:
+        bands.setdefault(_score_band(score), []).append((score, won))
+    order = ["below -2", "-2 to -1", "-1 to 0", "0 to 1", "1 to 2", "2 and above"]
+    rows = []
+    for label in order:
+        items = bands.get(label, [])
+        if not items:
+            rows.append([label, 0, 0, "n/a", "n/a"])
+            continue
+        wins = sum(1 for _, won in items if won)
+        mean = sum(score for score, _ in items) / len(items)
+        rows.append([
+            label, len(items), wins, _pct(wins / len(items), signed=False), f"{mean:.2f}",
+        ])
+    lines += ["", *_table(
+        ["Score", "N", "Wins", "Win rate", "Mean score"], rows
+    )]
+    if len(matched) < min_n:
+        lines.append("")
+        lines.append(f"Score buckets: N={len(matched)} is too small to conclude.")
     return lines
 
 
@@ -380,7 +511,7 @@ def _trade_returns(
         if (side is None or not position.symbol or not position.entry_price
                 or position.entry_price <= 0 or position.exit_price is None
                 or position.exit_price <= 0 or position.opened_at is None
-                or position.closed_at is None or position.closed_at < position.opened_at):
+                or position.closed_at is None or position.closed_at <= position.opened_at):
             skipped += 1
             continue
         gross = side * (position.exit_price / position.entry_price - 1.0)
@@ -388,13 +519,61 @@ def _trade_returns(
     return out, skipped
 
 
-def _hold_bars(trades: Sequence[tuple[Position, float]], series: Sequence[Candle]) -> int:
-    gaps = [b.ts - a.ts for a, b in zip(series, series[1:])]
-    if not gaps:
-        return 1
-    interval = statistics.median(gaps)
-    held = statistics.median(p.closed_at - p.opened_at for p, _ in trades)
-    return max(1, round(held / interval)) if interval > 0 else 1
+def _minutes_label(seconds: float) -> str:
+    minutes = seconds / 60.0
+    nearest = round(minutes)
+    if abs(minutes - nearest) < 0.05:
+        return str(int(nearest))
+    return f"{minutes:.1f}"
+
+
+def _date_et(ts: float) -> str:
+    return datetime.fromtimestamp(ts, ET).strftime("%Y-%m-%d")
+
+
+def _ledger_window(ledger: Ledger) -> tuple[float, float] | None:
+    """First open to last close across closed positions that have both times."""
+    opens: list[float] = []
+    closes: list[float] = []
+    for position in ledger.closed_positions:
+        if position.opened_at is None or position.closed_at is None:
+            continue
+        if position.closed_at < position.opened_at:
+            continue
+        opens.append(position.opened_at)
+        closes.append(position.closed_at)
+    if not opens:
+        return None
+    return min(opens), max(closes)
+
+
+def _random_phrase(percentile: float, beats_random: bool) -> str:
+    if percentile < WORSE_THAN_RANDOM:
+        return "worse than random"
+    if percentile < BORDERLINE_WORSE:
+        return "borderline worse than random"
+    if beats_random:
+        return "Beats random"
+    return "Not clearly better than random"
+
+
+def _mean_clause(report) -> str:
+    if report.strategy < report.random_mean:
+        word = "below"
+    elif report.strategy > report.random_mean:
+        word = "above"
+    else:
+        word = "at"
+    return f"{word} the random mean of {_pct(report.random_mean)}"
+
+
+def _buy_hold_clause(report) -> str:
+    both_lost = report.strategy < 0 and report.buy_and_hold < 0
+    if report.beats_buy_and_hold and both_lost:
+        return "lost less than buy-and-hold (both lost money)"
+    if report.beats_buy_and_hold:
+        return "Beats buy-and-hold"
+    return "Does not beat buy-and-hold"
 
 
 def _control_section(
@@ -412,6 +591,12 @@ def _control_section(
     if not mine:
         return lines + ["**No data.** The ledger has no closed positions with a side, "
                         "prices, and times."]
+    window = _ledger_window(ledger)
+    if window is None:
+        return lines + ["**No data.** The ledger has no closed positions with a side, "
+                        "prices, and times."]
+    start, end = window
+    start_date, end_date = _date_et(start), _date_et(end)
     theirs: dict[str, list[tuple[Position, float]]] = {}
     if control is not None:
         theirs, _ = _trade_returns(control, cost)
@@ -423,9 +608,11 @@ def _control_section(
     )
     lines += [
         "",
-        "Random control: same number of trades, same hold in candles, same cost, random "
-        "entry and random side. Buy-and-hold covers the same time window. Percentile is "
-        "the share of random runs the strategy beat.",
+        "Each random trade uses that closed position's own hold in minutes.",
+        "The main row is always long. The second row is random side (includes shorts).",
+        "A price is the close of the candle that contains that time.",
+        "Percentile is the share of random runs the strategy beat.",
+        f"Buy-and-hold window: {start_date} to {end_date}.",
         "",
     ]
     rows, verdicts = [], []
@@ -436,35 +623,63 @@ def _control_section(
             f"{len(d_trades)} trades, {_pct(compound([r for _, r in d_trades]))}"
         )
         if not trades:
-            rows.append([symbol, 0, "-", d_text, "-", "-", "-"])
+            rows.append([symbol, "-", 0, "-", d_text, "-", "-", "-"])
             continue
-        returns = [r for _, r in trades]
+        returns = [value for _, value in trades]
+        holds = [position.closed_at - position.opened_at for position, _ in trades]
         strategy = compound(returns)
+        hold_label = _minutes_label(statistics.fmean(holds))
         series = candles.for_symbol(symbol)
         if series is None:
-            rows.append([symbol, len(trades), _pct(strategy), d_text, "n/a", "n/a", "n/a"])
+            rows.append(_blank_row(symbol, LONG_ONLY, len(trades), strategy, d_text))
+            rows.append(_blank_row(symbol, RANDOM_SIDE, len(trades), strategy, d_text))
             verdicts.append(f"- {symbol}: no prices for this symbol, so no control.")
             continue
-        start = min(p.opened_at for p, _ in trades)
-        end = max(p.closed_at for p, _ in trades)
-        stamps = [c.ts for c in series]
-        window = [c.close for c in series[bisect_left(stamps, start):bisect_right(stamps, end)]]
-        hold = _hold_bars(trades, series)
-        try:
-            report = compare(returns, window, hold, runs=runs, seed=seed, cost=cost,
-                             confidence=BEAT_RANDOM)
-        except ValueError as exc:
-            rows.append([symbol, len(trades), _pct(strategy), d_text, "n/a", "n/a", "n/a"])
+        stamps = [candle.ts for candle in series]
+        closes = [candle.close for candle in series]
+        interval = candle_interval(stamps)
+        if statistics.fmean(holds) > 0 and interval > statistics.fmean(holds) / 2.0:
             verdicts.append(
-                f"- {symbol}: cannot build the control for {len(trades)} trades of {hold} "
-                f"candles in {len(window)} candles ({exc})."
+                f"- {symbol}: candles are {_minutes_label(interval)} minutes apart. "
+                "The file is coarser than the hold."
+            )
+        if not covers_window(stamps, interval, start, end):
+            rows.append(_blank_row(symbol, LONG_ONLY, len(trades), strategy, d_text))
+            rows.append(_blank_row(symbol, RANDOM_SIDE, len(trades), strategy, d_text))
+            verdicts.append(
+                f"- {symbol}: candles do not cover {start_date} to {end_date}, "
+                "so buy-and-hold is n/a."
             )
             continue
-        rows.append([symbol, len(trades), _pct(strategy), d_text, _pct(report.buy_and_hold),
-                     _pct(report.random_mean), _pct(report.percentile, signed=False)])
-        verdicts.append(f"- {symbol}: {_control_verdict(report, len(trades), hold, min_n)}")
-    lines += _table(["Symbol", "N trades", "Strategy", "Desk D (realized)", "Buy-and-hold",
-                     "Random mean", "Percentile"], rows)
+        try:
+            long_report = compare_timed(
+                returns, stamps, closes, holds, start=start, end=end, long_only=True,
+                runs=runs, seed=seed, cost=cost, confidence=BEAT_RANDOM,
+            )
+            side_report = compare_timed(
+                returns, stamps, closes, holds, start=start, end=end, long_only=False,
+                runs=runs, seed=seed, cost=cost, confidence=BEAT_RANDOM,
+            )
+        except ValueError as exc:
+            rows.append(_blank_row(symbol, LONG_ONLY, len(trades), strategy, d_text))
+            rows.append(_blank_row(symbol, RANDOM_SIDE, len(trades), strategy, d_text))
+            verdicts.append(
+                f"- {symbol}: cannot build the control for {len(trades)} trades ({exc})."
+            )
+            continue
+        held = _pct(long_report.buy_and_hold)
+        rows.append(_result_row(symbol, LONG_ONLY, len(trades), strategy, d_text, held,
+                                long_report))
+        rows.append(_result_row(symbol, RANDOM_SIDE, len(trades), strategy, d_text, held,
+                                side_report))
+        verdicts.append(
+            f"- {symbol}: {_control_verdict(long_report, len(trades), hold_label, min_n)}"
+        )
+    lines += _table(
+        ["Symbol", "Comparison", "N trades", "Strategy", "Desk D (realized)",
+         "Buy-and-hold", "Random mean", "Percentile"],
+        rows,
+    )
     lines += ["", "Verdicts:", ""] + verdicts
     recorded = sum(p.pnl for p in ledger.closed_positions if p.pnl is not None)
     lines += ["", f"Recorded pnl in the ledger: {recorded:+.2f} over "
@@ -476,6 +691,12 @@ def _control_section(
             f"Desk D (`{control_name}`) recorded pnl: {d_recorded:+.2f} over "
             f"{len(control.closed_positions)} closed positions."
         )
+        d_returns = [value for rows in theirs.values() for _, value in rows]
+        d_move = _pct(compound(d_returns)) if d_returns else "n/a"
+        lines.append(
+            f"Desk D's {d_move} is compounded full-size price moves, "
+            f"not the ledger's {d_recorded:.2f} dollars."
+        )
         lines.append(
             "Desk D is one real run, not a chance distribution. The seeded random runs "
             "are the chance baseline."
@@ -483,17 +704,32 @@ def _control_section(
     return lines
 
 
-def _control_verdict(report, n: int, hold: int, min_n: int) -> str:
-    head = f"N={n}, hold {hold} candles. Percentile {_pct(report.percentile, signed=False)}."
+def _blank_row(symbol, label, n, strategy, d_text) -> list[object]:
+    return [symbol, label, n, _pct(strategy), d_text, "n/a", "n/a", "n/a"]
+
+
+def _result_row(symbol, label, n, strategy, d_text, held, report) -> list[object]:
+    return [
+        symbol, label, n, _pct(strategy), d_text, held,
+        _pct(report.random_mean), _pct(report.percentile, signed=False),
+    ]
+
+
+def _control_verdict(report, n: int, hold_label: str, min_n: int) -> str:
+    head = (f"N={n}, hold {hold_label} minutes. "
+            f"Percentile {_pct(report.percentile, signed=False)}.")
+    mean = _mean_clause(report)
     if n < min_n:
-        return f"{head} N is too small to conclude."
-    if report.beats_random and report.beats_buy_and_hold:
-        return f"{head} Beats random and buy-and-hold."
+        return f"{head} {mean}. N is too small to conclude."
+    phrase = _random_phrase(report.percentile, report.beats_random)
+    hold = _buy_hold_clause(report)
+    if report.beats_random and hold == "Beats buy-and-hold":
+        return f"{head} {mean}. Beats random and buy-and-hold."
     if report.beats_random:
-        return f"{head} Beats random. Does not beat buy-and-hold."
+        return f"{head} {mean}. Beats random. {hold}."
     if report.beats_buy_and_hold:
-        return f"{head} Beats buy-and-hold. Not clearly better than random."
-    return f"{head} Not clearly better than random. Does not beat buy-and-hold."
+        return f"{head} {mean}. {hold}. {phrase}."
+    return f"{head} {mean}. {phrase}. {hold}."
 
 
 # ---- CLI -------------------------------------------------------------------------------
@@ -501,7 +737,7 @@ def _control_verdict(report, n: int, hold: int, min_n: int) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m m_trader.eval.report",
-        description="Read-only report on whether the veto, the confidence, and the strategy "
+        description="Read-only report on whether the veto, the score, and the strategy "
         "beat chance. Paper only.",
     )
     parser.add_argument("--ledger", required=True, help="desk ledger.db, opened read-only")

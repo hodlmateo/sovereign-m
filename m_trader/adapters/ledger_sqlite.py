@@ -6,20 +6,27 @@ an error, never a new empty database. Every read is a plain SELECT.
 The ledger is read as it is. A missing table or column becomes ``None`` or an
 empty list, and a note says what was missing. ``decisions.reason`` and
 ``decisions.veto_reason`` are optional and not noted when absent; the report then
-takes a veto reason from the votes, or calls it "unspecified". Vote JSON that cannot be read is
-counted and skipped, never guessed at.
+takes a block reason from ``executed``, a veto reason from the votes, or calls
+it "unspecified". Vote JSON that cannot be read is counted and skipped, never
+guessed at.
 
-Vote JSON is expected as a list of objects (or an object that maps a voter name
-to one). Each vote object may have ``voter`` (or ``name``, ``role``, ``bot``),
-``direction`` (or ``side``, ``vote``, ``dir``; a number, or long, short, hold,
-buy, sell), ``confidence`` (or ``conf``; a number from 0 to 1), ``veto`` (a
-boolean) or ``allow`` (a boolean), and ``reason``.
+``decisions.final`` may be a JSON object with ``action``, ``score``, and
+``reason``, or plain text such as ``buy``. ``decisions.executed`` may be
+``none``, ``BUY (full)``, ``SELL (full)``, or ``skipped: ...``.
+
+Vote JSON is a list of objects, an object that maps a voter name to one, or
+``{"roles": [{"role", "vote"}, ...]}``. Each vote object may have ``voter`` (or
+``name``, ``role``, ``bot``), ``action`` (or ``direction``, ``side``, ``vote``,
+``dir``; a number, or long, short, hold, buy, sell), ``confidence`` (or ``conf``;
+a number from 0 to 1), ``veto`` (a boolean) or ``allow`` (a boolean), and
+``reason``. Desk entry votes have no confidence.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -29,7 +36,11 @@ from typing import Any
 from m_trader.adapters.prices import parse_ts
 
 _VOTER_KEYS = ("voter", "name", "role", "bot")
-_DIRECTION_KEYS = ("direction", "side", "vote", "dir")
+_DIRECTION_KEYS = ("action", "direction", "side", "vote", "dir")
+_CLOCK = re.compile(r"\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?")
+_TZ = re.compile(r"\b(?:ET|UTC|EST|EDT)\b", re.IGNORECASE)
+_UNTIL = re.compile(r"\buntil\b", re.IGNORECASE)
+_SPACES = re.compile(r"\s+")
 _CONFIDENCE_KEYS = ("confidence", "conf")
 _LONG = {"long", "buy", "up", "bull", "bullish"}
 _SHORT = {"short", "sell", "down", "bear", "bearish"}
@@ -39,7 +50,7 @@ _FALSE = {"0", "false", "no", "n", "f", "", "none", "vetoed", "blocked"}
 
 POSITION_COLUMNS = (
     "symbol", "qty", "entry_price", "opened_at", "closed_at", "exit_price", "pnl",
-    "close_reason", "entry_votes",
+    "close_reason", "entry_votes", "status", "cost", "proceeds",
 )
 DECISION_COLUMNS = ("ts", "symbol", "votes", "final", "executed", "reason", "veto_reason")
 DECISION_OPTIONAL = frozenset({"reason", "veto_reason"})
@@ -68,9 +79,14 @@ class Position:
     close_reason: str | None
     entry_votes: tuple[LedgerVote, ...] | None
     votes_status: str
+    status: str | None = None
+    cost: float | None = None
+    proceeds: float | None = None
 
     @property
     def is_closed(self) -> bool:
+        if self.status is not None:
+            return self.status.lower() == "closed"
         return self.closed_at is not None and self.exit_price is not None
 
     @property
@@ -89,6 +105,8 @@ class Decision:
     final: Any
     executed: Any
     reason: str | None
+    score: float | None = None
+    block_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +179,9 @@ def read_ledger(path: str | Path, *, with_ticks: bool = False) -> Ledger:
                 close_reason=_text(row["close_reason"]),
                 entry_votes=votes,
                 votes_status=status,
+                status=_text(row["status"]),
+                cost=_num(row["cost"]),
+                proceeds=_num(row["proceeds"]),
             )
         )
     decisions: list[Decision] = []
@@ -168,6 +189,7 @@ def read_ledger(path: str | Path, *, with_ticks: bool = False) -> Ledger:
     for row in decisions_raw:
         votes, status = parse_votes(row["votes"])
         bad_decision_votes += status == "malformed"
+        _action, score, _json_reason = parse_final(row["final"])
         decisions.append(
             Decision(
                 ts=parse_ts(row["ts"]),
@@ -177,6 +199,8 @@ def read_ledger(path: str | Path, *, with_ticks: bool = False) -> Ledger:
                 final=row["final"],
                 executed=row["executed"],
                 reason=_text(row["reason"]) or _text(row["veto_reason"]),
+                score=score,
+                block_key=block_key_from_executed(row["executed"], action_side(row["final"])),
             )
         )
     trades = [
@@ -254,8 +278,68 @@ def _text(value: Any) -> str | None:
     return text or None
 
 
+def parse_final(value: Any) -> tuple[Any, float | None, str | None]:
+    """Return ``(action, score, reason)``.
+
+    A JSON object is read for ``action``, ``score``, and ``reason``. Plain text
+    is returned as the action with no score. Bad JSON is left as plain text.
+    """
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "replace")
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{") and text.endswith("}"):
+            try:
+                data = json.loads(text)
+            except (json.JSONDecodeError, RecursionError):
+                return value, None, None
+            if isinstance(data, dict):
+                return data.get("action", value), _num(data.get("score")), _text(data.get("reason"))
+        return value, None, None
+    if isinstance(value, dict):
+        return value.get("action", value), _num(value.get("score")), _text(value.get("reason"))
+    return value, None, None
+
+
+def _unwrap_action(value: Any) -> Any:
+    action, _score, _reason = parse_final(value)
+    return action
+
+
+def normalize_block_reason(text: str) -> str:
+    """Drop clock times from a ``skipped:`` reason so the same block groups together."""
+    cleaned = _CLOCK.sub(" ", text)
+    cleaned = _TZ.sub(" ", cleaned)
+    cleaned = _UNTIL.sub(" ", cleaned)
+    cleaned = _SPACES.sub(" ", cleaned).strip(" -")
+    return cleaned.lower()
+
+
+def block_key_from_executed(executed: Any, final_side: int | None) -> str | None:
+    """Group key for a blocked decision, or ``None`` when it is not one.
+
+    ``skipped: ...`` is blocked. A non-hold action whose executed text is
+    ``none`` is blocked. Integer flags and ``BUY (full)`` / ``SELL (full)``
+    are not given a key here.
+    """
+    if not isinstance(executed, str):
+        return None
+    text = executed.strip()
+    lowered = text.lower()
+    if lowered.startswith("skipped:"):
+        return normalize_block_reason(text.split(":", 1)[1]) or "skipped"
+    if lowered == "none" and final_side not in (None, 0):
+        return "none"
+    return None
+
+
 def action_side(value: Any) -> int | None:
-    """+1 long, -1 short, 0 hold or nothing, ``None`` when it cannot be read."""
+    """+1 long, -1 short, 0 hold or nothing, ``None`` when it cannot be read.
+
+    JSON ``final`` objects are read through their ``action``. Plain text is
+    accepted unchanged.
+    """
+    value = _unwrap_action(value)
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -306,11 +390,15 @@ def parse_votes(raw: Any) -> tuple[tuple[LedgerVote, ...] | None, str]:
     except (json.JSONDecodeError, RecursionError):
         return None, "malformed"
     if isinstance(data, dict):
-        items = []
-        for name, item in data.items():
-            if not isinstance(item, dict):
-                return None, "malformed"
-            items.append({"voter": name, **item})
+        roles = data.get("roles")
+        if isinstance(roles, list) and all(isinstance(item, dict) for item in roles):
+            items = roles
+        else:
+            items = []
+            for name, item in data.items():
+                if not isinstance(item, dict):
+                    return None, "malformed"
+                items.append({"voter": name, **item})
     elif isinstance(data, list):
         items = data
     else:
@@ -344,7 +432,10 @@ def _vote(item: Any) -> LedgerVote | None:
                 return None
             confidence = float(raw)
             break
-    veto = keys.get("veto") is True or keys.get("allow") is False
+    vote_text = _text(keys.get("vote"))
+    veto = keys.get("veto") is True or keys.get("allow") is False or (
+        vote_text is not None and vote_text.lower() == "veto"
+    )
     return LedgerVote(voter, direction, confidence, veto, _text(keys.get("reason")) or "")
 
 
