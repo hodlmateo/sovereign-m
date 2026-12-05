@@ -221,3 +221,10 @@ __marimo__/
 
 # sovereign-m local workspace: staged imports and approved notes
 var/
+
+# security-selfcheck local output (never commit reports, state, or rig rules)
+security-selfcheck/reports/
+security-selfcheck/state/
+*.local.json
+*.bak-*
+baseline*.json
