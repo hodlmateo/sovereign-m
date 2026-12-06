@@ -8,6 +8,7 @@ The notes, the bots, and the prices are fiction. The program runs offline. Runti
 
 ## What's new
 
+- **2026-12-06:** `security-selfcheck` 1.1.2 — paths kept in the state cache are escaped the same way as report text, and a repeat run still hits that cache. See `security-selfcheck/README.md`.
 - **2026-12-05:** `security-selfcheck` 1.1.1 — file names, locations, and opt-in snippets are escaped before they reach a report, so a hostile name cannot inject terminal or bidi controls. Snippets stay out unless `--show-snippets` is passed, and they are escaped even then. See `security-selfcheck/README.md`.
 - **2026-11-29:** `security-selfcheck` 1.0.1 — hashing a honeyfile no longer updates its atime, so `alert_if_accessed_within_hours` cannot flag the checker itself. Prove with `python3 security-selfcheck/security_selfcheck.py --atime-test`. See `security-selfcheck/README.md`.
 - **2026-11-29 · privacy test tightened.** In `tests/test_hygiene.py`, a `mailto:` line under `docs/` no longer passes on its own. On the site pages (`docs/index.html` and `docs/pages/*.html`), a `mailto:` line passes only when every address on it is exactly the published business address. Any other address fails, including in `mailto:` form, as do longer or prefixed look-alikes and a bare address in prose. The existing exact business `mailto:` allowance elsewhere and the one JSON-LD `"email"` line on `docs/pages/*.html` are unchanged. Four new tests cover this, and the old docs test now checks that another address in a `mailto:` fails.

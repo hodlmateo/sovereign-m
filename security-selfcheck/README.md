@@ -8,6 +8,8 @@ This module lives in [hodlmateo/sovereign-m](https://github.com/hodlmateo/sovere
 
 ## What's new
 
+- **1.1.2 (2026-12-06): the state cache stores escaped paths.** Scan keys and saved locations in the state file use the same visible hex escapes as the reports. A repeat run looks up that escaped key, so a cached file is not scanned or alerted again.
+
 - **1.1.1 (2026-12-05): report text cannot carry terminal or bidi controls.** File names, locations, and opt-in snippets are escaped before they reach the text report, the HTML dashboard, the JSON report, or an alert line. A control character, a bidi override, or a zero-width character is shown as a visible hex escape. Snippets stay out of every report unless you pass `--show-snippets`, and they are escaped even then.
 
 - **1.1.0 (2026-12-05): local-AI-rig checks, a dashboard and an alert line.** Four new read-only checks for a box that runs local models and agents, all stdlib, all local-first:

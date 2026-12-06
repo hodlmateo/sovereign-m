@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 TOOL_NAME = "security-selfcheck"
 
 STATUS_ORDER = {
@@ -2746,12 +2746,12 @@ def check_prompt_injection(
                 st = path.stat()
             except OSError:
                 continue
-            scan_key = f"{label}/{rel}"
+            scan_key = escape_controls(f"{label}/{rel}")
             cached = scans.get(scan_key)
             if isinstance(cached, dict) and cached.get("mtime_ns") == st.st_mtime_ns and not show_snippets:
                 for saved in cached.get("items") or []:
                     if isinstance(saved, dict):
-                        items.append(dict(saved))
+                        items.append(_replay_cached_item(saved))
                 continue
             prefix = read_prefix(path, min(4096, max_bytes), restore_atime=user_owns(path))
             if b"\x00" in prefix:
@@ -2775,7 +2775,7 @@ def check_prompt_injection(
                     item = make_item(
                         "prompt_injection", "prompt_injection.hit", severity,
                         f"{category} in {trust} text",
-                        {"label": label, "path": rel, "line": lineno},
+                        {"label": escape_controls(label), "path": escape_controls(rel), "line": lineno},
                         category,
                         INJECT_FIX,
                         fingerprint_parts=[label, rel, category, line],
@@ -3499,17 +3499,47 @@ def render_html(payload: dict[str, Any]) -> str:
     )
 
 
+def _escape_tree(value: Any) -> Any:
+    """Copy state for disk. Every key and string is passed through escape_controls.
+
+    A fix card keeps its real line breaks in memory. The disk copy escapes those
+    breaks too, so a decoded state file has no raw control character.
+    """
+    if isinstance(value, dict):
+        escaped: dict[Any, Any] = {}
+        for key, item in value.items():
+            new_key = escape_controls(key) if isinstance(key, str) else key
+            escaped[new_key] = _escape_tree(item)
+        return escaped
+    if isinstance(value, list):
+        return [_escape_tree(item) for item in value]
+    if isinstance(value, str):
+        return escape_controls(value)
+    return value
+
+
+def _replay_cached_item(saved: dict[str, Any]) -> dict[str, Any]:
+    """Return a finding row. Restore fix-card line breaks; leave paths escaped."""
+    item = dict(saved)
+    card = item.get("fix_card")
+    if isinstance(card, str):
+        item["fix_card"] = card.replace("\\x0d", "\r").replace("\\x0a", "\n")
+    return item
+
+
 def load_state(path: Path) -> dict[str, Any]:
     data = load_json_dict(path) if path.is_file() else None
     if not data:
         return {"fingerprints": {}, "prompt_scans": {}}
     data.setdefault("fingerprints", {})
     data.setdefault("prompt_scans", {})
-    return data
+    # Old files may still hold a raw name in a scan key. Lookups use the escaped form.
+    return _escape_tree(data)
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
-    atomic_write(path, json.dumps(state, indent=2, sort_keys=True) + "\n")
+    payload = _escape_tree(copy.deepcopy(state))
+    atomic_write(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def _where_text(where: dict[str, Any]) -> str:
