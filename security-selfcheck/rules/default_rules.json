@@ -47,5 +47,73 @@
       ".backup-ok",
       "backup.stamp"
     ]
+  },
+  "severity": {
+    "OK": "none",
+    "INFO": "info",
+    "SKIP": "info",
+    "WARN": "medium",
+    "FAIL": "high",
+    "ALERT": "critical"
+  },
+  "model_integrity": {
+    "roots": {
+      "ollama": {
+        "path": "/usr/share/ollama/.ollama/models",
+        "globs": ["blobs/*", "manifests/**/*"]
+      },
+      "hf-cache": {
+        "path": "$HOME/.cache/huggingface/hub",
+        "globs": ["models--*/blobs/*"]
+      }
+    },
+    "pickle_allowlist": [],
+    "time_budget_s": 240,
+    "gguf_max_tensors": 1000000,
+    "gguf_max_kv": 100000,
+    "file_cap": 20000
+  },
+  "prompt_injection": {
+    "sources": [],
+    "exclude_global": [
+      "**/security/fixtures/**",
+      "**/security/trick-tests/**",
+      "**/handoffs/**",
+      "**/proof/**"
+    ],
+    "instruction_files": [],
+    "max_bytes_per_file": 1048576,
+    "recent_days": 30,
+    "time_budget_s": 120,
+    "accepted": [],
+    "bypass_flags": []
+  },
+  "ai_exposure": {
+    "probe": false,
+    "ports": {
+      "11434": "ollama",
+      "8080": "open-webui",
+      "1234": "lm-studio",
+      "8081": "llama-server",
+      "8000": "vllm",
+      "7860": "gradio",
+      "8188": "comfyui",
+      "8501": "streamlit",
+      "8888": "jupyter"
+    },
+    "extra_ports": {},
+    "accepted": [],
+    "query_ollama_host": true
+  },
+  "agent_secrets": {
+    "agent_users": ["$USER"],
+    "globs": [],
+    "bypass_flags": [
+      "--dangerously-skip-permissions",
+      "--yolo",
+      "--always-approve",
+      "--no-confirm"
+    ],
+    "root_groups": ["docker", "lxd", "disk"]
   }
 }
