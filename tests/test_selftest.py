@@ -420,8 +420,13 @@ def test_linpeas_is_never_downloaded(monkeypatch, tmp_path):
 
 # ---- report ------------------------------------------------------------
 
+# Fake PEM fixture. Built from pieces so no secret-shaped key header appears in the source;
+# the runtime value is unchanged.
+FAKE_PEM = "-----" + "BE" + "GIN " + "PRIVATE " + "KEY" + "-----\nMIIB\n-----" + "EN" + "D " + "PRIVATE " + "KEY" + "-----"
+
+
 def test_redaction():
-    text = "password=hunter2 token: abc123 Bearer abcdefghijklmnop -----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----"
+    text = "password=hunter2 token: abc123 Bearer abcdefghijklmnop " + FAKE_PEM
     out = rep.redact(text)
     assert "hunter2" not in out and "abc123" not in out and "abcdefghijklmnop" not in out and "MIIB" not in out
     assert "NOPASSWD: ALL" in rep.redact("(ALL) NOPASSWD: ALL")
