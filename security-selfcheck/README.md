@@ -8,9 +8,11 @@ This module lives in [hodlmateo/sovereign-m](https://github.com/hodlmateo/sovere
 
 ## What's new
 
+- **1.1.1 (2026-12-05): report text cannot carry terminal or bidi controls.** File names, locations, and opt-in snippets are escaped before they reach the text report, the HTML dashboard, the JSON report, or an alert line. A control character, a bidi override, or a zero-width character is shown as a visible hex escape. Snippets stay out of every report unless you pass `--show-snippets`, and they are escaped even then.
+
 - **1.1.0 (2026-12-05): local-AI-rig checks, a dashboard and an alert line.** Four new read-only checks for a box that runs local models and agents, all stdlib, all local-first:
   - `model_integrity` records SHA-256, size and mtime of your GGUF and safetensors files (and Ollama blobs) in a baseline you create with `--baseline`, then flags changed, missing or unknown models, a file whose name and magic bytes disagree, an Ollama blob whose content hash is not its file name, and pickle-format `.bin`/`.pt` files (with an opcode scan that never loads them).
-  - `prompt_injection` scans the text folders your agents read (notes, mail, web clips, memory stores) for injection markers: override phrases, fake `system:` lines, tool-call lookalikes, `curl | sh` chains, base64 blobs and hidden Unicode (zero-width, bidi, Tag block). It reports file, line, category and trust level; it never executes or fetches anything, and the alert and JSON output carry no snippet of the hostile text.
+  - `prompt_injection` scans the text folders your agents read (notes, mail, web clips, memory stores) for injection markers: override phrases, fake `system:` lines, tool-call lookalikes, `curl | sh` chains, base64 blobs and hidden Unicode (zero-width, bidi, Tag block). It reports file, line, category and trust level; it never executes or fetches anything. No report carries a snippet of the matched line unless you pass `--show-snippets`, and a snippet is escaped even then.
   - `ai_exposure` finds Ollama and other model servers that listen beyond loopback, calls out the mesh-VPN bind, and checks (only on this machine's own addresses) whether an exposed endpoint answers without credentials.
   - `agent_secrets` lists world-readable or group-writable tokens, keys and `.env` files (permissions only, never contents), `NOPASSWD` sudo for the agent user, root-equivalent group membership, agent units that run with a permission-bypass flag, and writable model folders.
   - New output: `--json` is now schema 2 when any new flag is used (old keys kept; each finding has a severity, fingerprint, location and fix card). With no new flag, `--json` keeps the 1.0.1 shape. `--html PATH` writes one self-contained dashboard file with no scripts or external assets, and `--alerts-file PATH` appends one JSON line per new high or critical finding for another tool to read. Exit codes are unchanged (0 clean, 2 warnings, 1 fail or alert).
@@ -37,7 +39,7 @@ Every `WARN`, `FAIL`, or `ALERT` prints a short remediation card a non-technical
 These four checks run only when you pass a 1.1.0 flag (or when a local rules file is already configured). A plain run stays the seven host checks above.
 
 - `model_integrity` — header sanity, pickle opcode scan (never loads the file), and an opt-in baseline (`--baseline`, `--baseline --update`, `--deep`).
-- `prompt_injection` — text sources you name in the rules. Owned notes score lower than untrusted mail and clips. Snippets stay out of JSON and alerts unless you pass `--show-snippets` for the local report.
+- `prompt_injection` — text sources you name in the rules. Owned notes score lower than untrusted mail and clips. Snippets stay out of the text report, JSON, HTML, and alerts unless you pass `--show-snippets`. They are escaped even then.
 - `ai_exposure` — in-scope AI ports, bind class (`loopback`, `mesh-vpn`, `lan`, `all-interfaces`), and an optional GET only to an address this machine already owns. Public defaults leave probing off.
 - `agent_secrets` — permission bits, sudoers, root-equivalent groups, and bypass flags. File contents are not read.
 

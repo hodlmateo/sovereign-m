@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 TOOL_NAME = "security-selfcheck"
 
 STATUS_ORDER = {
@@ -1960,6 +1960,34 @@ def _ip_token(match: re.Match[str]) -> str:
     return "addr"
 
 
+def escape_controls(text: str) -> str:
+    """Show terminal, bidi, and zero-width characters as visible hex escapes.
+
+    Names and opt-in snippets can carry these. A normal line break in a fix
+    card is not passed through here.
+    """
+    if not text:
+        return ""
+    parts: list[str] = []
+    for char in text:
+        code = ord(char)
+        if (
+            code < 32
+            or 127 <= code <= 159
+            or 0x200B <= code <= 0x200D
+            or code in {0x2060, 0xFEFF}
+            or 0x202A <= code <= 0x202E
+            or 0x2066 <= code <= 0x2069
+        ):
+            if code <= 0xFF:
+                parts.append(f"\\x{code:02x}")
+            else:
+                parts.append(f"\\u{code:04x}")
+        else:
+            parts.append(char)
+    return "".join(parts)
+
+
 def redact_public(text: str) -> str:
     if not text:
         return ""
@@ -1975,6 +2003,11 @@ def redact_public(text: str) -> str:
     return text
 
 
+def public_location(text: str) -> str:
+    """Redact a path or other location, then escape controls inside it."""
+    return escape_controls(redact_public(text))
+
+
 def redact_finding(finding: Finding) -> Finding:
     items = []
     for item in finding.items:
@@ -1982,7 +2015,12 @@ def redact_finding(finding: Finding) -> Finding:
         for key, value in item.items():
             if key == "snippet":
                 continue
-            if isinstance(value, str):
+            if key == "where" and isinstance(value, dict):
+                cleaned[key] = {
+                    str(k): public_location(v) if isinstance(v, str) else v
+                    for k, v in value.items()
+                }
+            elif isinstance(value, str):
                 cleaned[key] = redact_public(value)
             elif isinstance(value, dict):
                 cleaned[key] = {
@@ -1996,7 +2034,7 @@ def redact_finding(finding: Finding) -> Finding:
         title=redact_public(finding.title),
         status=finding.status,
         summary=redact_public(finding.summary),
-        details=[redact_public(line) for line in finding.details],
+        details=[public_location(line) for line in finding.details],
         remediation=redact_public(finding.remediation) if finding.remediation else None,
         items=items,
         severity=finding.severity,
@@ -3357,7 +3395,7 @@ def schema2_payload(
         for item, raw in zip(finding.items, original.items):
             copied = {key: value for key, value in item.items() if key != "snippet"}
             if show_snippets and raw.get("snippet"):
-                copied["snippet"] = redact_public(str(raw.get("snippet")))
+                copied["snippet"] = public_location(str(raw.get("snippet")))
             public_items.append(copied)
         entry["findings"] = public_items
         checks.append(entry)
@@ -3528,7 +3566,7 @@ def sync_alerts(
             row["check"] = item.get("check") or ""
             row["severity"] = severity
             row["title"] = redact_public(str(item.get("title") or ""))
-            row["where"] = redact_public(_where_text(item.get("where") or {}))
+            row["where"] = public_location(_where_text(item.get("where") or {}))
             fix = str(item.get("fix_card") or "").splitlines()
             row["fix"] = redact_public(fix[0] if fix else "")[:180]
             if alerts_path is not None:
@@ -3559,7 +3597,7 @@ def sync_alerts(
                 "severity": row.get("severity") or "",
                 "fingerprint": fp,
                 "title": redact_public(str(row.get("title") or "")),
-                "where": redact_public(str(row.get("where") or "")),
+                "where": public_location(str(row.get("where") or "")),
                 "fix": redact_public(str(row.get("fix") or "")),
                 "report": "latest.html",
             })
@@ -3921,7 +3959,7 @@ def _text_findings(findings: list[Finding], show_snippets: bool) -> list[Finding
             for item in finding.items:
                 snippet = item.get("snippet")
                 if snippet:
-                    extra.append(redact_public(str(snippet))[:80])
+                    extra.append(public_location(str(snippet))[:80])
             if extra:
                 safe.details = list(safe.details) + extra
         shown.append(safe)
@@ -3987,7 +4025,7 @@ def _ai_main(args: argparse.Namespace, rules: dict[str, Any], color: bool) -> in
         else:
             print(
                 "Note: local rules file not found "
-                f"({redact_public(str(local_path))}); using the base rules.",
+                f"({public_location(str(local_path))}); using the base rules.",
                 file=sys.stderr,
             )
     alerts_path = _output_path(args.alerts_file) or _rules_alert_file(rules)
