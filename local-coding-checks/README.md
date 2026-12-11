@@ -38,7 +38,7 @@ It needs Ollama, bubblewrap, a Codex CLI install and a sandbox folder. Set `SAND
 - `homes/codex` and `homes/empty`: seed home folders for the agent and for the test run
 - `run/`: scratch dir for the socket and the lock
 
-Other settings are environment variables listed in `run_job.sh --help`. Results go to `$JOBS_DIR/<timestamp>/`; review `diff.patch` and apply it yourself.
+Other settings are environment variables listed in `run_job.sh --help`. Results go to `$JOBS_DIR/<timestamp>/`; review `diff.patch` and apply it yourself. `run_job.sh` passes `--dangerously-bypass-approvals-and-sandbox` to Codex and relies on `sbx-run.sh`, which lives on the machine that runs the job and is not included in this repo.
 
 ## Tests
 

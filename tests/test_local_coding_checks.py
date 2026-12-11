@@ -139,3 +139,64 @@ def test_job_script_parses_and_prints_help():
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     r = subprocess.run(["bash", str(script), "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and "--allow-files" in r.stdout and "Exit:" in r.stdout
+
+
+def _stub_ollama(tmp_path):
+    """A fake ollama on PATH that only records its arguments, so no real model is touched."""
+    bin_dir = tmp_path / "stubbin"
+    bin_dir.mkdir()
+    calls = tmp_path / "ollama_calls.txt"
+    stub = bin_dir / "ollama"
+    stub.write_text('#!/bin/sh\necho "$@" >> "' + str(calls) + '"\nexit 0\n')
+    stub.chmod(0o755)
+    return bin_dir, calls
+
+
+def _run_job(tmp_path, bin_dir, workdir):
+    import os
+    sandbox = tmp_path / "sandbox"
+    (sandbox / "run").mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+               SANDBOX_DIR=str(sandbox), JOBS_DIR=str(tmp_path / "jobs"))
+    r = subprocess.run(["bash", str(TOOLS / "run_job.sh"), str(workdir), "noop"], env=env,
+                       capture_output=True, text=True, timeout=60)
+    return r, sandbox
+
+
+def test_lock_held_exit_does_not_run_cleanup_or_unload_models(tmp_path):
+    import fcntl
+    bin_dir, calls = _stub_ollama(tmp_path)
+    work = tmp_path / "proj"
+    work.mkdir()
+    sandbox = tmp_path / "sandbox"
+    (sandbox / "run").mkdir(parents=True)
+    with open(sandbox / "run" / "run_job.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r, _ = _run_job(tmp_path, bin_dir, work)
+    assert r.returncode == 2
+    logs = list((tmp_path / "jobs").glob("*/job.log"))
+    assert len(logs) == 1
+    text = logs[0].read_text()
+    assert "holds the lock" in text
+    assert "cleanup" not in text
+    recorded = calls.read_text() if calls.exists() else ""
+    assert "stop" not in recorded
+
+
+def test_exit_after_lock_still_runs_cleanup(tmp_path):
+    bin_dir, calls = _stub_ollama(tmp_path)
+    work = tmp_path / "proj"
+    work.mkdir()
+    r, _ = _run_job(tmp_path, bin_dir, work)  # lock is free; sandbox has no codex, so it exits in preflight
+    assert r.returncode == 2
+    logs = list((tmp_path / "jobs").glob("*/job.log"))
+    assert len(logs) == 1
+    assert "cleanup: unloading" in logs[0].read_text()
+    assert "stop" in calls.read_text()
+
+
+def test_cleanup_trap_is_set_after_the_lock():
+    lines = (TOOLS / "run_job.sh").read_text().splitlines()
+    lock = next(i for i, ln in enumerate(lines) if "flock -n 9" in ln)
+    traps = [i for i, ln in enumerate(lines) if ln.startswith("trap cleanup EXIT")]
+    assert len(traps) == 1 and traps[0] > lock

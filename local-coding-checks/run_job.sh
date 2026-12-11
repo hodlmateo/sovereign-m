@@ -34,7 +34,7 @@ Configuration (environment, all optional):
                     (default qwen2.5:7b); JOB_NO_RESTORE=1 leaves models as they are (batch runs restore once at the end)
   REF_GIT_DIRS      "dir1:dir2" extra git repos whose log counts as evidence for ticket and date citations
   BOARD_DIR         optional tracker dir (tasks.jsonl, board.md) that counts as evidence
-On ANY exit a trap unloads the job model and warms the live model again. One job at a time (lock).
+The trap that unloads the job model and warms the live model again is set only after the lock is taken; an exit before that (for example the lock is held by another job) leaves models alone. One job at a time (lock).
 No sudo, no install, no service restart.
 USAGE
 }
@@ -81,12 +81,12 @@ cleanup() {
   log "exit=$RC jobdir=$JOB"
   exit $RC
 }
-trap cleanup EXIT; trap 'RC=130; exit 130' INT; trap 'RC=143; exit 143' TERM HUP
 
 log "job $TS workdir=$WORKDIR timeout=$TIMEOUT allow=[$ALLOW]"
 [ -d "$WORKDIR" ] || { log "ERROR: workdir not found: $WORKDIR"; RC=2; exit 2; }
 WORKDIR=$(cd "$WORKDIR" && pwd)
 exec 9>"$B/run/run_job.lock"; flock -n 9 || { log "ERROR: another qwen4_code job holds the lock"; RC=2; exit 2; }
+trap cleanup EXIT; trap 'RC=130; exit 130' INT; trap 'RC=143; exit 143' TERM HUP
 pgrep -f 'model_logging_proxy\.py' >/dev/null && { log "ERROR: a host_proxy is already running; refusing to hijack its socket"; RC=2; exit 2; }
 [ -x "$B/prefix/bin/codex" ] && command -v bwrap >/dev/null || { log "ERROR: codex or bwrap missing"; RC=2; exit 2; }
 [ -f "$CHK/job_checks.py" ] && [ -f "$CHK/check_fake_refs.py" ] && [ -f "$CHK/model_logging_proxy.py" ] || { log "ERROR: check scripts missing in $CHK"; RC=2; exit 2; }
