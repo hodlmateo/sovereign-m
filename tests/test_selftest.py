@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from sovereign_m.cli import main as root_main
-from sovereign_m.selftest import netinfo, ports, privesc, report as rep, web
+from sovereign_m.selftest import ports, privesc, report as rep, web
 from sovereign_m.selftest.cli import main, run_scan
 from sovereign_m.selftest.config import load_config
 from sovereign_m.selftest.netinfo import LocalAddress

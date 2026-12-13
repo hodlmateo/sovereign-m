@@ -9,7 +9,6 @@ installed; nothing is downloaded.
 
 from __future__ import annotations
 
-import fnmatch
 import grp
 import os
 import re
