@@ -104,8 +104,6 @@ def _caught_neurons(result: dict[str, Any], edited: tuple[int, ...]) -> bool:
 
 
 def format_demo(result: dict[str, Any]) -> str:
-    from sovereign_m.modelguard.cmdguard import format_decision
-
     lines = [
         "modelguard demo: synthetic implants, neuron mode, and cmdguard",
         "",
