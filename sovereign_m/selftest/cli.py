@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from sovereign_m.selftest import netinfo, ports, privesc, report as rep, web
+from sovereign_m.selftest import ports, privesc, report as rep, web
 from sovereign_m.selftest.config import load_config
 from sovereign_m.selftest.scope import Scope, ScopeError
 
