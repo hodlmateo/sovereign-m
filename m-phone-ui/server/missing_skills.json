@@ -1,0 +1,38 @@
+{
+  "source": "MSCO-189 gap check refreshed Dec 19, 2026 (m-screen-v2-1219-r1)",
+  "updated_at": "2026-12-19",
+  "missing": [],
+  "resolved": [
+    {
+      "name": "planner",
+      "status": "live",
+      "live_path": "~/m_hub/bin/m_planner.py",
+      "resolved_note": "Live on the rig as m_planner.py (verified Dec 19, 2026).",
+      "index_keys": [
+        "planner",
+        "m-plan"
+      ]
+    },
+    {
+      "name": "local web search",
+      "status": "live",
+      "live_path": "~/m_hub/bin/m_websearch.py",
+      "resolved_note": "Live on the rig as m_websearch.py (verified Dec 19, 2026).",
+      "index_keys": [
+        "web-search",
+        "websearch",
+        "m-search"
+      ]
+    },
+    {
+      "name": "weekly report card upgrade",
+      "status": "live",
+      "live_path": "~/m_hub/m-reportcard/reportcard.py",
+      "resolved_note": "Installed Dec 16, 2026 with weekly timer on the rig (verified Dec 19, 2026).",
+      "index_keys": [
+        "report-card",
+        "reportcard"
+      ]
+    }
+  ]
+}

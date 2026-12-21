@@ -1,0 +1,28 @@
+# m-phone-avatar.service - REFERENCE-ONLY staged copy of the user unit (originally the live Dec 16, 2026 unit).
+# REFERENCE ONLY: this staged unit file is never auto-installed. install.sh does not install unit files, and
+# installing or changing any unit is a separate gated step (Checker PASS + the owner's own typed yes, then daemon-reload).
+# m-screen-v2 (Dec 19, 2026): the private tailnet hostname was replaced with the placeholder <TAILNET_HOST>.<tailnet-domain>
+# (fill in the real host only in the live unit, never in this staged copy), and ExecStart now points at
+# m_screen_v2_server.py instead of m_phone_server.py.
+[Unit]
+Description=M phone avatar app v1 (loopback 127.0.0.1:8481; tailnet only via tailscale serve)
+After=network.target
+
+[Service]
+Type=simple
+Environment=M_PHONE_PORT=8481
+Environment=M_PHONE_APP_DIR=%h/m_hub/m_phone_app/app
+Environment=M_PHONE_DATA_DIR=%h/m_hub/m_phone_app_data
+Environment=M_PHONE_ORIGINS=<TAILNET_HOST>.<tailnet-domain>
+Environment=M_PHONE_TAILNET=<TAILNET_HOST>.<tailnet-domain>
+Environment=M_PHONE_PASS_FILE=%h/m_hub/m_phone_secrets/pass.hash
+# r5: read-only memory search tool and its pinned sha256 (a changed tool is skipped, never run)
+Environment=M_PHONE_MEMSEARCH=%h/m_hub/bin/m_memsearch.py
+Environment=M_PHONE_MEMSEARCH_SHA256=d6f489de16ffa4aa0b18fe81e99c55d8615c1cf6cb195165324552cf13044b45
+ExecStart=/usr/bin/python3 %h/m_hub/m_phone_app/server/m_screen_v2_server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

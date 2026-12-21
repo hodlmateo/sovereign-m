@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1020">
+<meta name="referrer" content="no-referrer">
+<title>Sovereign M</title>
+<!-- msco-267: iOS PWA (Add to Home Screen) -->
+<link rel="manifest" href="/manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sovereign M">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+<script src="m-avatar.js" defer></script>
+<script src="vendor/three.min.js" defer></script>
+<script src="m-avatar-3d.js" defer></script>
+<script src="app.js" defer></script>
+<script src="ios-shell.js" defer></script>
+<script src="flip-scanner.js" defer></script>
+</head>
+<body>
+<div id="layout">
+  <aside id="side" class="pc">
+    <button id="newChatPc" class="btn wide" type="button">+ New chat</button>
+    <h2>Chats</h2>
+    <ul id="chatListPc" class="chatlist"></ul>
+  </aside>
+
+  <main id="main">
+    <!-- msco-267: clean top bar matching the native iOS app -->
+    <header id="topbar">
+      <button id="tbBack" class="tb-btn" type="button" aria-label="Open M Bots switcher">&lsaquo;</button>
+      <button id="tbSide" class="tb-btn" type="button" aria-label="Chats and control sheet">&#9636;</button>
+      <div id="tbTitle">Sovereign M</div>
+      <button id="tbNew" class="tb-btn tb-new" type="button" aria-label="New chat">&#9998;</button>
+    </header>
+    <div id="activeBotBar" class="bot-bar" hidden>
+      <span id="activeBotLabel" class="bot-bar-name"></span>
+      <button id="activeBotReset" class="bot-bar-reset" type="button">Back to Sovereign M</button>
+    </div>
+    <section id="hero">
+      <button id="avBtn" type="button" aria-label="Open M control sheet">
+        <m-avatar id="av" class="live" face="teal-keeper"></m-avatar>
+        <span id="avBadge" class="av-badge" hidden aria-label="Pending approvals">0</span>
+      </button>
+      <div class="hero-meta">
+        <span id="heroName" class="hero-name">M</span>
+        <button id="statusPill" type="button" class="status-pill pill-healthy" aria-label="Rig status">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="statusPillText">Checking&hellip;</span>
+        </button>
+      </div>
+      <div id="status" role="status">Starting&hellip;</div>
+      <label class="model-pick" for="modelPick"><span class="mp-label">Model</span>
+        <select id="modelPick" class="model route-model" aria-label="Auto or manual model"></select>
+      </label>
+      <div id="routeHint" class="route-hint">Auto picks the best local model for each message.</div>
+    </section>
+
+    <section id="msgs" aria-live="polite"></section>
+
+    <div id="attachChip" hidden><span id="attachName"></span><button id="attachX" type="button" aria-label="Remove attachment">&times;</button></div>
+    <div id="plusMenu" class="menu" hidden>
+      <button type="button" id="pickFile">Photo or file</button>
+      <button type="button" id="pickCam">Camera</button>
+      <button type="button" id="askGrokBtn">Ask Grok (queue handoff)</button>
+    </div>
+    <form id="composer" autocomplete="off">
+      <button id="plusBtn" class="cbtn" type="button" aria-label="Attach or Ask Grok">+</button>
+      <textarea id="q" rows="1" placeholder="Ask M anything" aria-label="Message"></textarea>
+      <button id="micBtn" class="cbtn" type="button" aria-label="Talk to M (speech to text on the rig)" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button id="callBtn" class="cbtn" type="button" aria-label="Call M (hands-free voice call)"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></button>
+      <button id="sendBtn" class="cbtn send" type="submit" aria-label="Send">&uarr;</button>
+    </form>
+  </main>
+
+  <aside id="dash" class="pc">
+    <div class="card"><h2>Model</h2><select class="model" aria-label="Model"></select><div class="stats" id="statsPc">No replies yet</div></div>
+    <div class="card"><h2>Rig</h2><div id="rigPc" class="rig">Loading&hellip;</div></div>
+    <div class="card"><h2>About</h2><div class="soon-note">Private: this app runs on your rig and talks only to your rig. Chats are saved on the rig.</div></div>
+  </aside>
+</div>
+
+<!-- msco-267: tab views (Scanner / Status), filled from real rig endpoints only -->
+<section id="tabView" class="tabview" hidden aria-live="polite">
+  <div id="viewScanner" class="tv" hidden>
+    <h2>Scanner</h2>
+    <!-- msco-274: Scanner mode switch (QR Scan stays the default and unchanged) -->
+    <div class="flip-modes" role="tablist" aria-label="Scanner mode">
+      <button type="button" id="scanModeQr" class="flip-mode on" role="tab" aria-selected="true" aria-controls="qrPane">QR Scan</button>
+      <button type="button" id="scanModeFlip" class="flip-mode" role="tab" aria-selected="false" aria-controls="flipPane">Flip Scanner</button>
+    </div>
+    <div id="qrPane">
+    <p class="soon-note small">Checks a QR code or link with the rig's read-only QR inspector (<code>POST /api/security/qr_inspect</code>). Nothing is opened or saved.</p>
+    <div class="scan-row">
+      <button id="scanPhoto" class="btn" type="button">Scan QR from photo</button>
+      <input id="scanFile" type="file" accept="image/*" capture="environment" hidden>
+    </div>
+    <p id="scanNote" class="soon-note small"></p>
+    <label for="scanText">Or paste the QR text or link</label>
+    <textarea id="scanText" class="text" rows="3" maxlength="4000" placeholder="https://..."></textarea>
+    <button id="scanGo" class="btn primary wide" type="button">Inspect</button>
+    <div id="scanResult" class="scan-result" hidden></div>
+    </div>
+    <!-- msco-274: Phone-Camera Flip Scanner (filled by flip-scanner.js, textContent only) -->
+    <div id="flipPane" class="flip-pane" hidden>
+      <div class="flip-vf" id="flipVf" data-verdict="idle">
+        <video id="flipVideo" playsinline autoplay muted></video>
+        <img id="flipStill" class="flip-still" alt="Last snapped photo" hidden>
+        <div class="flip-novid" id="flipNoVid" hidden>Camera is off. Use Choose / Take Photo below.</div>
+        <div class="flip-hud-top">
+          <div class="flip-hud-title"><span class="flip-brand">M Flip Scanner</span><span class="flip-item" id="flipItem">Point at an item, then Snap &amp; Scan</span></div>
+          <div class="flip-tiles">
+            <div class="flip-tile"><span class="flip-k">ASKING</span><span class="flip-v" id="flipTAsking">&mdash;</span></div>
+            <div class="flip-tile"><span class="flip-k">ORIGINAL</span><span class="flip-v" id="flipTOrig">&mdash;</span></div>
+            <div class="flip-tile"><span class="flip-k">CONDITION</span><span class="flip-v" id="flipTCond">&mdash;</span></div>
+            <div class="flip-tile"><span class="flip-k">RESALE</span><span class="flip-v" id="flipTResale">&mdash;</span></div>
+          </div>
+          <div class="flip-verdict-row">
+            <span class="flip-verdict" id="flipVerdict" data-v="idle">READY</span>
+            <span class="flip-profit" id="flipProfit">Est. Net Profit: &mdash;</span>
+          </div>
+        </div>
+        <div class="flip-reticle" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+        <div class="flip-busy" id="flipBusy" hidden>Scanning on the rig&hellip;</div>
+      </div>
+      <div class="flip-controls">
+        <label class="flip-ask" for="flipAsk">Asking $ <input id="flipAsk" type="number" inputmode="decimal" min="0" step="0.01" placeholder="e.g. 5"></label>
+        <div class="flip-angles" role="group" aria-label="Photo angles">
+          <button type="button" class="flip-angle on" data-angle="front" aria-pressed="true">Front<span class="flip-chk" hidden>&#10003;</span></button>
+          <button type="button" class="flip-angle" data-angle="back" aria-pressed="false">Back<span class="flip-chk" hidden>&#10003;</span></button>
+          <button type="button" class="flip-angle" data-angle="detail" aria-pressed="false">Detail<span class="flip-chk" hidden>&#10003;</span></button>
+          <button type="button" class="flip-clear" id="flipClear">Clear</button>
+        </div>
+        <button type="button" class="btn primary wide flip-snap" id="flipSnap">Snap &amp; Scan</button>
+        <div class="flip-fallback" id="flipFallback" hidden>
+          <button type="button" class="btn wide" id="flipPick">Choose / Take Photo</button>
+          <input id="flipFile" type="file" accept="image/*" capture="environment" hidden>
+        </div>
+        <div class="flip-speak-row">
+          <button type="button" class="flip-speak on" id="flipSpeak" aria-pressed="true">&#128266; Speak verdict: ON</button>
+          <button type="button" class="flip-speak" id="flipReplay" hidden>Replay</button>
+        </div>
+        <p class="flip-note" id="flipNote" role="status"></p>
+      </div>
+      <details class="flip-details" id="flipDetails">
+        <summary>Signals &amp; Sold Comps</summary>
+        <div id="flipDetailsBody" class="flip-details-body"><p class="soon-note small">Snap an item to see authenticity signals, condition notes and real eBay sold comps.</p></div>
+      </details>
+    </div>
+  </div>
+  <div id="viewStatus" class="tv" hidden>
+    <h2>Status</h2>
+    <div id="stSummary" class="sys-box">Loading&hellip;</div>
+    <h4>Failed systemd user units</h4>
+    <ul id="stFailed" class="plain"></ul>
+    <h4>Models on the rig</h4>
+    <ul id="stModels" class="plain"></ul>
+    <h4>Rig metrics</h4>
+    <div id="stRig" class="rig">Loading&hellip;</div>
+    <button id="stRefresh" class="btn wide" type="button">Refresh status</button>
+  </div>
+</section>
+
+<!-- msco-267: bottom tab bar matching the native iOS app -->
+<nav id="tabbar" aria-label="M sections">
+  <button type="button" data-tab="chat" class="tab on" aria-current="page"><span class="ti" aria-hidden="true">&#9636;</span><span>Chat</span></button>
+  <button type="button" data-tab="scanner" class="tab"><span class="ti" aria-hidden="true">&#9101;</span><span>Scanner</span></button>
+  <button type="button" data-tab="status" class="tab"><span class="ti" aria-hidden="true">&#9719;</span><span>Status</span></button>
+  <button type="button" data-tab="approvals" class="tab"><span class="ti" aria-hidden="true">&#10003;</span><span>Approvals</span><span id="tabApBadge" class="tab-badge" hidden>0</span></button>
+  <button type="button" data-tab="more" class="tab"><span class="ti" aria-hidden="true">&#8943;</span><span>More</span></button>
+</nav>
+
+<div id="sheetBg" hidden></div>
+<section id="sheet" role="dialog" aria-modal="true" aria-label="M control sheet" hidden>
+  <div class="grab"></div>
+  <div id="sheetMain">
+    <div class="phead">
+      <m-avatar id="avSheet" class="live" face="teal-keeper"></m-avatar>
+      <div><div class="pname" id="pname">M</div><div class="psub">Runs on your rig &middot; Control Sheet</div></div>
+      <button id="editBtn" class="btn" type="button" data-panel="edit">Edit</button>
+    </div>
+    <nav class="rows">
+      <button type="button" data-panel="approvals">
+        <div class="row-top">Self-Fix &amp; Pending Approvals <span id="apBadge" class="row-badge" hidden>0</span></div>
+        <span>Staged diffs, Checker status, Approve / Undo</span>
+      </button>
+      <button type="button" data-panel="blackboard">
+        <div class="row-top">Blackboard &amp; Agent Watch <span id="bbBadge" class="row-badge" hidden>Live</span></div>
+        <span>Live agent board, rounds &amp; chitchat feed</span>
+      </button>
+      <button type="button" data-panel="skills">Skills<span>Browse, toggle (staged), inspect SKILL.md, propose edit</span></button>
+      <button type="button" data-panel="tools">Tools<span>Read vs Act tools from tools/registry.py</span></button>
+      <button type="button" data-panel="routines">Routines &amp; Local Timers<span>Live rig timers and next trigger times</span></button>
+      <button type="button" data-panel="systems">Systems &amp; Rig Health<span>Service health, failed units, GPU/CPU</span></button>
+      <button type="button" data-panel="library">Library<span>Your chats and media</span></button>
+      <button type="button" data-panel="computer">Computer<span>Models, speed and rig</span></button>
+      <button type="button" data-panel="voice">Voice<span>Voice, speed and language</span></button>
+    </nav>
+    <h4 class="jvhead">Quick Switchers</h4>
+    <div id="jvGrid" class="jvgrid">
+      <button type="button" class="jvb" data-port="8463" data-hash="#city">M City &#8599;<span>Virtual city</span></button>
+      <button type="button" class="jvb" data-port="8463" data-hash="#dog">G Dog &#8599;<span>Robot dog</span></button>
+      <button type="button" class="jvb" data-port="8463" data-hash="">M Jarvis &#8599;<span>Full Jarvis</span></button>
+      <button type="button" id="botsLink" aria-label="Open M Bots in a new tab">M Bots &#8599;<span>Fleet view</span></button>
+      <button type="button" id="jvCam">&#128247; Camera<span>Photo for M</span></button>
+      <button type="button" id="jvVoice">&#127908; Voice<span>Voice setup</span></button>
+    </div>
+    <button id="sheetClose" class="btn wide" type="button">Close</button>
+    <button id="logoutBtn" class="btn wide" type="button">Sign out</button>
+  </div>
+
+  <div class="panel" data-name="approvals" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Self-Fix &amp; Pending Approvals</h3>
+    <p class="soon-note small" id="apNote">Loading&hellip;</p>
+    <div id="apList" class="ap-list"></div>
+    <button id="apRefresh" class="btn wide" type="button">Refresh approvals</button>
+  </div>
+
+  <div class="panel" data-name="blackboard" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Blackboard &amp; Agent Watch</h3>
+    <div class="bb-head">
+      <span id="bbStatusPill" class="bb-pill offline"><span class="dot" aria-hidden="true"></span><span id="bbStatusText">Checking&hellip;</span></span>
+      <span id="bbMeta" class="small"></span>
+    </div>
+    <div class="bb-actions">
+      <button id="bbRefresh" class="btn" type="button">Refresh</button>
+      <a id="bbOpenFull" class="btn bb-link" href="#" target="_blank" rel="noopener noreferrer">Open Full Watch Display &#8599;</a>
+    </div>
+    <div id="bbOfflineNote" class="bb-note" hidden>
+      <div>Blackboard watch UI is offline on <code>127.0.0.1:8787</code>. Start it on the rig:</div>
+      <code class="bb-cmd">cd ~/m_hub/staged/m-blackboard-loop &amp;&amp; python3 watch_ui.py --host &lt;rig-tailscale-ip&gt;</code>
+    </div>
+    <h4>Tasks</h4>
+    <div id="bbTasks" class="bb-list"></div>
+    <h4>Live Feed &amp; Chitchat</h4>
+    <div id="bbFeed" class="bb-feed"></div>
+  </div>
+
+  <div class="panel" data-name="tools" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Tools</h3>
+    <p class="soon-note small" id="tlNote">Loading&hellip;</p>
+    <div id="tlList" class="tl-list"></div>
+  </div>
+
+  <div class="panel" data-name="systems" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Systems &amp; Rig Health</h3>
+    <div id="sysSummary" class="sys-box">Loading&hellip;</div>
+    <h4>Failed systemd user units</h4>
+    <ul id="sysFailed" class="plain"></ul>
+    <h4>Rig metrics</h4>
+    <div id="sysRig" class="rig">Loading&hellip;</div>
+    <button id="sysRefresh" class="btn wide" type="button">Refresh health</button>
+    <nav class="rows">
+      <button type="button" class="tlink" data-port="8464" data-hash="">M Dash &#8599;<span>Full rig health, GPU, services, alerts</span></button>
+      <button type="button" class="tlink" data-port="8469" data-hash="">M Watch &#8599;<span>Code jobs, proofs, Checker</span></button>
+    </nav>
+  </div>
+
+  <div class="panel" data-name="edit" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Edit</h3>
+    <label for="nameIn">Name</label>
+    <input id="nameIn" class="text" maxlength="24">
+    <div>Face</div>
+    <div id="faceGrid" class="faces"></div>
+  </div>
+
+  <div class="panel" data-name="library" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Library</h3>
+    <button id="newChatSheet" class="btn wide" type="button">+ New chat</button>
+    <ul id="chatListSheet" class="chatlist"></ul>
+    <nav class="rows">
+      <button type="button" class="tlink" data-port="8465" data-hash="">M Gallery &#8599;<span>Media and finished renders</span></button>
+    </nav>
+  </div>
+
+  <div class="panel" data-name="computer" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Computer</h3>
+    <label>Model</label>
+    <select class="model" aria-label="Model"></select>
+    <div class="stats" id="statsSheet">No replies yet</div>
+    <h4>Rig</h4>
+    <div id="rigSheet" class="rig">Loading&hellip;</div>
+    <button id="rigRefresh" class="btn wide" type="button">Refresh</button>
+    <nav class="rows">
+      <button type="button" class="tlink" data-port="8464" data-hash="">M Dash &#8599;<span>Rig health, GPU, services, alerts</span></button>
+    </nav>
+  </div>
+
+  <div class="panel" data-name="routines" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Routines &amp; Local Timers</h3>
+    <nav class="rows">
+      <button type="button" class="tlink" data-port="8469" data-hash="">M Watch &#8599;<span>Code jobs, proofs, Checker, needs-you</span></button>
+      <button type="button" class="tlink" data-port="8464" data-hash="">M Dash &#8599;<span>Rig health, services, alerts</span></button>
+    </nav>
+    <h4>Scheduled on the rig</h4>
+    <p class="soon-note small" id="rtNote">Loading&hellip;</p>
+    <div class="tbl"><table id="rtTable" class="rt"><thead><tr><th>Name</th><th>Next run</th><th>Last run</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+    <h4>Bot routines (ROUTINES.md)</h4>
+    <ul id="rtNotes" class="plain"></ul>
+    <h4>Request a change</h4>
+    <label for="rtPick">Routine</label>
+    <select id="rtPick" class="vpick" aria-label="Routine"></select>
+    <label for="rtText">What should change?</label>
+    <textarea id="rtText" class="text" rows="3" maxlength="500" placeholder="Example: run at 7am instead of 6am"></textarea>
+    <button id="rtSend" class="btn wide" type="button">Save change request</button>
+  </div>
+
+  <div class="panel" data-name="skills" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Skills</h3>
+    <p class="soon-note small" id="skNote">Loading&hellip;</p>
+    <input id="skFilter" class="text" type="search" placeholder="Filter skills&hellip;" aria-label="Filter skills">
+    <div id="skDocBox" class="sk-doc-box" hidden>
+      <div class="sk-doc-head">
+        <strong id="skDocTitle">SKILL.md</strong>
+        <button id="skDocClose" class="btn mini" type="button">Close</button>
+      </div>
+      <pre id="skDocPre" class="diff"></pre>
+      <h4>Propose edit (stages draft only &mdash; never writes live)</h4>
+      <input id="skDraftReason" class="text" maxlength="200" placeholder="Short reason for edit">
+      <textarea id="skDraftText" class="text" rows="6" placeholder="Edit SKILL.md content here&hellip;"></textarea>
+      <button id="skDraftSend" class="btn wide" type="button">Stage skill edit draft</button>
+    </div>
+    <ul id="skList" class="plain"></ul>
+    <h4>Staged skill drafts</h4>
+    <ul id="skDrafts" class="plain"></ul>
+    <h4 id="skMissHead">Missing skills</h4>
+    <ul id="skMiss" class="plain"></ul>
+    <h4>Resolved capabilities (now live)</h4>
+    <ul id="skResolved" class="plain"></ul>
+    <h4>Request a new skill</h4>
+    <label for="skTitle">Skill name</label>
+    <input id="skTitle" class="text" maxlength="80" placeholder="Short name">
+    <label for="skText">What should it do?</label>
+    <textarea id="skText" class="text" rows="3" maxlength="500" placeholder="Describe the skill"></textarea>
+    <button id="skSend" class="btn wide" type="button">Save skill request</button>
+    <h4>Saved requests</h4>
+    <ul id="skReqs" class="plain"></ul>
+    <nav class="rows">
+      <button type="button" id="skillsRules">M Rules &#8599;<span>Rules and safety gates</span></button>
+      <button type="button" id="skillsArtex">ARTEX &#8599;<span>Local lab</span></button>
+    </nav>
+  </div>
+
+  <div class="panel" data-name="voice" hidden>
+    <button class="back btn" type="button">&larr; Back</button>
+    <h3>Voice</h3>
+    <label for="voicePick">Voice</label>
+    <select id="voicePick" class="vpick" aria-label="Voice"></select>
+    <label class="chk"><input id="readAloud" type="checkbox"> Read M&rsquo;s replies aloud</label>
+    <p class="soon-note small">Audio stays on your rig (Whisper STT + local TTS).</p>
+  </div>
+</section>
+
+<div id="grokModalBg" hidden></div>
+<section id="grokModal" role="dialog" aria-modal="true" aria-label="Ask Grok handoff" hidden>
+  <h3>Ask Grok (m-grok-handoff/1)</h3>
+  <p class="soon-note small">Queues a structured handoff packet for Grok Bot. Nothing is sent automatically until the relay picks it up.</p>
+  <label for="ghTitle">Title</label>
+  <input id="ghTitle" class="text" maxlength="140" placeholder="Short summary">
+  <label for="ghGoal">Goal / question</label>
+  <textarea id="ghGoal" class="text" rows="4" maxlength="2000" placeholder="What do you need Grok to plan, code, or verify?"></textarea>
+  <label for="ghPaths">Relevant paths (optional, one per line)</label>
+  <textarea id="ghPaths" class="text" rows="2" maxlength="1000" placeholder="~/m_hub/..."></textarea>
+  <label for="ghError">Error text (optional)</label>
+  <textarea id="ghError" class="text" rows="2" maxlength="2000" placeholder="Exact error or log excerpt"></textarea>
+  <div class="modal-btns">
+    <button id="ghCancel" class="btn" type="button">Cancel</button>
+    <button id="ghSend" class="btn primary" type="button">Queue handoff</button>
+  </div>
+</section>
+
+<section id="call" role="dialog" aria-modal="true" aria-label="Voice call with M" data-vstate="idle" hidden>
+  <!-- msco-267 voice: dancing stage around the unchanged teal M mascot (decorations are separate elements) -->
+  <div class="call-stage">
+    <div class="call-rings" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div class="call-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="call-notes" aria-hidden="true"><span>&#9834;</span><span>&#9835;</span><span>&#9834;</span><span>&#9839;</span></div>
+    <div class="call-think" aria-hidden="true"><span></span><span></span><span></span><b>&#10022;</b></div>
+    <div id="callAvatar3d" class="call-3d" aria-hidden="true"></div>
+    <div class="call-dancer" id="callDancer">
+      <m-avatar id="avCall" class="live" face="teal-keeper"></m-avatar>
+    </div>
+  </div>
+  <div id="callState">Connecting&hellip;</div>
+  <!-- kept (hidden) so the existing call code's writes still land; the mini chat below is the visible copy -->
+  <div id="callHeard" class="callline" hidden></div>
+  <div id="callSaid" class="callline" hidden></div>
+  <div id="callChat" class="call-chat" role="log" aria-live="polite" aria-label="Voice chat: what was said">
+    <div class="vc-head">Live transcript</div>
+    <div id="callChatList"></div>
+  </div>
+  <div class="callbtns">
+    <button id="callMute" class="cbig" type="button" aria-pressed="false">Mute</button>
+    <button id="callEnd" class="cbig end" type="button">Hang up</button>
+  </div>
+</section>
+
+<input id="fileIn" type="file" hidden>
+<input id="camIn" type="file" accept="image/*" capture="environment" hidden>
+<div id="botsBg" class="bots-bg" hidden></div>
+<aside id="botsDrawer" class="bots-drawer" role="dialog" aria-modal="true" aria-label="M Bots switcher" hidden>
+  <div class="bots-head">
+    <div class="bots-head-title">M Bots</div>
+    <button id="botsClose" class="tb-btn" type="button" aria-label="Close M Bots switcher">&times;</button>
+  </div>
+  <div class="bots-sub">Switch active local M Bot context</div>
+  <div id="botsList" class="bots-list" role="list"></div>
+  <div class="bots-foot">
+    <button id="botsReset" class="btn wide" type="button">Back to Sovereign M</button>
+    <div class="bots-links">
+      <a id="botsOpenFleet" class="btn bb-link" href="#" target="_blank" rel="noopener noreferrer">Open M Bots &#8599;</a>
+      <a id="botsOpenCity" class="btn bb-link" href="#" target="_blank" rel="noopener noreferrer">Open M City &#8599;</a>
+    </div>
+  </div>
+</aside>
+
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

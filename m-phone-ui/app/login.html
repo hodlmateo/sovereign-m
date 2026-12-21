@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1020">
+<meta name="referrer" content="no-referrer">
+<title>M - sign in</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="login.css">
+<script src="login.js" defer></script>
+</head>
+<body>
+<main class="lg-box">
+  <h1 class="lg-title">M</h1>
+  <p class="lg-sub">Private. Runs on your rig.</p>
+  <form id="lgForm" class="lg-form" method="post" action="/login">
+    <label for="lgPass" class="lg-label">Password</label>
+    <input id="lgPass" name="password" type="password" autocomplete="current-password" required maxlength="256" autofocus>
+    <button id="lgGo" class="lg-btn" type="submit">Sign in</button>
+    <p id="lgMsg" class="lg-msg" role="status" aria-live="polite"></p>
+  </form>
+</main>
+</body>
+</html>
+
