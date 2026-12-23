@@ -1,0 +1,44 @@
+/* mcity-holiday-1223: decorations for M's City. Only active when #sky has mhChristmas / mhNewyear. */
+#mcityHoliday { position:absolute; inset:0; z-index:2; pointer-events:none; overflow:hidden; border-radius:inherit; }
+
+/* accent borders */
+#sky.mhChristmas { border-color:#b3262e; box-shadow: inset 0 0 0 2px rgba(31,143,58,.55), 0 0 18px rgba(179,38,46,.25); }
+#sky.mhNewyear { border-color:#d4af37; box-shadow: inset 0 0 0 2px rgba(212,175,55,.45), 0 0 18px rgba(212,175,55,.25); }
+#sky.mhNewyear .skyname { color:#ffd76a; }
+
+/* Christmas: string of lights along the top edge, between the "M'S CITY" label and the camera controls */
+#mcityHoliday .mhLights { position:absolute; top:0; left:13%; right:58%; height:30px; display:flex; justify-content:space-around; align-items:flex-start; }
+#mcityHoliday .mhLights::before { content:""; position:absolute; left:0; right:0; top:0; height:12px; border-bottom:2px solid rgba(20,80,40,.9); border-radius:0 0 50% 50%; }
+#mcityHoliday .mhBulb { position:relative; width:8px; height:11px; margin-top:9px; border-radius:45% 45% 50% 50%; box-shadow:0 0 7px 2px currentColor; animation:mhTwinkle 1.8s ease-in-out infinite alternate; }
+#mcityHoliday .mhBulb::before { content:""; position:absolute; top:-3px; left:2px; width:4px; height:3px; background:#1d4d2a; border-radius:1px; }
+
+/* Christmas: falling snow (small, semi-transparent) */
+#mcityHoliday .mhFlake { position:absolute; top:-24px; color:#fff; text-shadow:0 0 3px rgba(180,220,255,.8); line-height:1; animation-name:mhSnow; animation-timing-function:linear; animation-iteration-count:infinite; }
+
+/* Christmas: small tree in the bottom-right corner */
+#mcityHoliday .mhTree { position:absolute; right:10px; bottom:8px; width:48px; height:67px; filter:drop-shadow(0 0 4px rgba(0,0,0,.6)); }
+
+/* New Year's fireworks in the upper sky */
+#mcityHoliday .mhFireworks { position:absolute; inset:0; width:100%; height:100%; }
+#mcityHoliday .mhBurst { opacity:.85; animation:mhBurst 3.6s ease-out infinite; }
+#mcityHoliday .mhSpark { position:absolute; width:3px; height:3px; border-radius:50%; background:#ffd76a; box-shadow:0 0 6px 2px rgba(255,215,106,.8); animation:mhSpark 3s ease-in-out infinite; }
+
+/* New Year's banner: bottom-right corner, clear of the bottom-left status chips */
+#mcityHoliday .mhBanner { position:absolute; right:12px; bottom:10px; padding:4px 12px; border-radius:14px; font:700 13px -apple-system, system-ui, "Segoe UI", sans-serif; letter-spacing:.04em;
+  color:#2a1c00; background:linear-gradient(90deg,#f6d365,#d4af37); border:1px solid #fff1b8; box-shadow:0 0 12px rgba(212,175,55,.55); }
+
+@keyframes mhSnow { 0% { transform:translateY(0) translateX(0); } 50% { transform:translateY(50vh) translateX(8px); } 100% { transform:translateY(105vh) translateX(-6px); } }
+@keyframes mhTwinkle { from { filter:brightness(.65); } to { filter:brightness(1.35); } }
+@keyframes mhBurst { 0% { opacity:0; } 12% { opacity:.9; } 55% { opacity:.75; } 100% { opacity:0; } }
+@keyframes mhSpark { 0%,100% { opacity:.15; } 50% { opacity:.95; } }
+
+/* phones: the camera controls wrap onto their own row at the top, so the lights go under that row */
+@media (max-width: 700px) {
+  #mcityHoliday .mhLights { display:none; }
+  #mcityHoliday .mhBulb { width:6px; height:9px; margin-top:7px; }
+  #mcityHoliday .mhTree { width:38px; height:53px; }
+  #mcityHoliday .mhBanner { font-size:12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #mcityHoliday .mhFlake, #mcityHoliday .mhBulb, #mcityHoliday .mhBurst, #mcityHoliday .mhSpark { animation:none; }
+}

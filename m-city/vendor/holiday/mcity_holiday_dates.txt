@@ -1,0 +1,6 @@
+# mcity-holiday-1223: M City holiday schedule. One range per line: START END theme words
+# Dates are inclusive, rig local date (America/New_York). Same dates as the Blackboard idle_theme_dates.txt.
+# Theme words containing "Christmas" -> Christmas look; containing "New Year" -> New Year's look.
+# A day in no range (or an unreadable file) -> the City looks exactly as it does now.
+2026-12-23 2026-12-26 Christmas: snow, lights, tree, red and green accents.
+2026-12-27 2027-01-02 New Year's: fireworks, gold accents, Happy New Year.

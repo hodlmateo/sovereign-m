@@ -1,0 +1,3 @@
+# start end theme. Dates are inclusive, rig local time (America/New_York).
+2026-12-23 2026-12-26 Christmas themed: winter, lights, gifts, snow, carols or a Christmas tree. Keep it friendly and short.
+2026-12-27 2027-01-02 New Year's themed: fireworks, midnight countdown, new beginnings. Keep it friendly and short.
